@@ -248,8 +248,7 @@ function score(p, rawTokens, groups, qCompact){
   });
   return s;
 }
-function categoryRows(query){ const q = compact(query); if(!q || typeof CATEGORIES === 'undefined') return null; const matched = CATEGORIES.filter(c=>{ const terms = [c.title, c.slug].concat(c.aliases||[]); return terms.some(t=>{ const ct = compact(t); if(!ct) return false; if(/^\d+$/.test(q)) return ct === q; return ct === q || ct.includes(q); }); }); if(!matched.length) return null; const keys = new Set(); matched.forEach(c=>c.items.forEach(it=>{ keys.add(it[0]); if(it[0] === '1103001A') keys.add('103001A'); })); const rows = PRODUCTS.filter(p=>keys.has(p.sku)); return rows.length ? rows : null; } function search(query){
-  const raw = tokens(query);
+function categoryRows(query){ const q = compact(query); if(!q || typeof CATEGORIES === 'undefined') return null; const matched = CATEGORIES.filter(c=>{ const terms = [c.title, c.slug].concat(c.aliases||[]); return terms.some(t=>{ const ct = compact(t); if(!ct) return false; if(/^\d+$/.test(q)) return ct === q; return ct === q || ct.includes(q); }); }); if(!matched.length) return null; const keys = new Set(); matched.forEach(c=>c.items.forEach(it=>{ keys.add(it[0]); if(it[0] === '1103001A') keys.add('103001A'); })); const rows = PRODUCTS.filter(p=>keys.has(p.sku)); return rows.length ? rows : null; } function search(query){ const catRows = categoryRows(query); if(catRows) return catRows; const raw = tokens(query);
   if(!raw.length) return PRODUCTS.slice(0,20);
   const groups = raw.map(expandToken);
   const qCompact = compact(query);
