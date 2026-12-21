@@ -85,7 +85,44 @@ body.guest header h1{margin:0;}
 .bar{flex-wrap:wrap}.bar .export{background:var(--gold);color:#222}
 #exportPreview{width:100%;min-height:150px;font-size:14px}
 @media (max-width:639px){.panel{margin-left:8px;margin-right:8px}.panel .grid{grid-template-columns:1fr}.qty{gap:2px}.qty button{width:26px;height:34px;font-size:18px}.qty input{width:38px;height:34px;font-size:15px;padding:1px}.qty span{display:none}.bar{gap:6px;padding-left:8px;padding-right:8px}.bar button{padding:11px 10px;font-size:14px}.bar span{min-width:0;font-size:13px}}
-body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty{display:none!important}
+body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty,body.guest #cart{display:none!important}
+.bar .cart{background:var(--brand);color:#fff}
+#cart{position:fixed;inset:0;z-index:40}
+#cart[hidden]{display:none}
+.cart-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.62)}
+.cart-panel{position:relative;max-width:760px;height:100dvh;margin:0 auto;background:#f7f7f2;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.35)}
+.cart-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;padding-top:max(14px,env(safe-area-inset-top));background:var(--brand);color:#fff}
+.cart-head h2{margin:0;font-size:21px}
+.cart-close{width:44px;height:44px;border:0;border-radius:50%;background:#fff;color:#222;font-size:26px;line-height:1;cursor:pointer;flex:0 0 auto}
+.cart-body{overflow:auto;padding:14px 14px 20px;flex:1;-webkit-overflow-scrolling:touch}
+.cart-cust{background:#fff;border-radius:14px;padding:14px;font-size:16px;line-height:1.55;margin-bottom:12px}
+.cart-cust .warn{color:#8a4b08;font-weight:800}
+.cart-cust button{margin-top:8px}
+.cart-ext{display:block;background:#fff;border-radius:14px;padding:14px;font-size:15px;font-weight:700;color:#444;margin-bottom:12px}
+.cart-ext input{width:100%;margin-top:6px;border:1px solid #ccc;border-radius:10px;padding:12px;font-size:17px}
+.cart-row{display:flex;gap:12px;background:#fff;border-radius:14px;padding:12px;margin-bottom:10px;align-items:flex-start}
+.cart-row img{width:76px;height:76px;object-fit:contain;background:#f7f7f2;border-radius:10px;flex:0 0 auto}
+.cart-info{flex:1;min-width:0}
+.cart-name{font-size:16px;font-weight:800;line-height:1.35}
+.cart-name-zh{font-size:15px;font-weight:700;color:#333;line-height:1.35;margin-top:2px}
+.cart-meta{font-size:14px;color:#555;margin-top:4px;line-height:1.5}
+.cart-price{font-size:16px;font-weight:800;color:var(--brand);margin-top:4px}
+.cart-ctrl{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex:0 0 auto}
+.cart-ctrl .qty{margin-top:0}
+.cart-ctrl .qty button{width:42px;height:44px;font-size:22px}
+.cart-ctrl .qty input{width:58px;height:44px;font-size:18px}
+.cart-del{border:0;border-radius:10px;background:#fdecec;color:#a11;padding:10px 14px;font-size:15px;font-weight:800;cursor:pointer;min-height:42px}
+.cart-empty{background:#fff;border-radius:14px;padding:34px 18px;text-align:center;font-size:17px;color:#555;line-height:1.6}
+.cart-foot{border-top:1px solid #ddd;background:#fff;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+.cart-summary{font-size:17px;font-weight:800;line-height:1.55;margin-bottom:10px}
+.cart-summary small{display:block;font-size:14px;color:#8a4b08;font-weight:700}
+.cart-actions{display:flex;gap:8px;flex-wrap:wrap}
+.cart-actions button{flex:1;min-width:140px;border:0;border-radius:12px;padding:14px 12px;font-size:17px;font-weight:800;cursor:pointer;min-height:52px}
+.cart-actions button:disabled{opacity:.45;cursor:not-allowed}
+#cartExportActions{display:none;margin-top:8px}
+#cartExportActions.open{display:flex}
+body.cart-open{overflow:hidden}
+@media (max-width:639px){.cart-row img{width:60px;height:60px}.cart-name{font-size:15px}.cart-ctrl .qty button{width:38px}.cart-ctrl .qty input{width:50px}}
 </style>
 </head>
 <body>
@@ -160,10 +197,35 @@ body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty{display:
   <div id="syncMsg" style="margin-top:8px;font-size:12px;color:#666"></div>
 </div>
 <div id="detail" class="detail" hidden><div class="detail-backdrop" id="detailBackdrop"></div><div class="detail-panel"><button type="button" class="detail-close" id="detailClose" aria-label="关闭">×</button><div id="detailBody"></div></div></div>
+<div id="cart" hidden role="dialog" aria-label="购物车核对">
+  <div class="cart-backdrop" id="cartBackdrop"></div>
+  <div class="cart-panel">
+    <div class="cart-head"><h2>购物车核对</h2><button type="button" class="cart-close" id="cartClose" aria-label="关闭购物车">×</button></div>
+    <div class="cart-body">
+      <div class="cart-cust" id="cartCustomer"></div>
+      <label class="cart-ext">External Document No.（PO 号，可空）<input id="extDocCart" placeholder="客户 PO 号"></label>
+      <div id="cartRows"></div>
+    </div>
+    <div class="cart-foot">
+      <div class="cart-summary" id="cartSummary"></div>
+      <div class="cart-actions">
+        <button type="button" class="btn-soft" id="cartContinue">继续选品</button>
+        <button type="button" class="btn-main" id="cartExportBtn">没问题，导出订单</button>
+      </div>
+      <div class="cart-actions" id="cartExportActions">
+        <button type="button" class="btn-main" id="cartCopyTsv">复制 TSV</button>
+        <button type="button" class="btn-soft" id="cartDownloadCsv">下载 CSV</button>
+        <button type="button" class="btn-soft" id="cartEmailOrder">发邮件</button>
+        <button type="button" class="btn-soft" id="cartSmsOrder">发短信</button>
+      </div>
+    </div>
+  </div>
+</div>
 <div class="bar">
   <span id="cnt">已选 0</span>
   <button class="clear" type="button" id="clear">取消选择</button>
   <button class="share" type="button" id="share">分享选中</button>
+  <button class="cart" type="button" id="cartBtn">购物车</button>
   <button class="export" type="button" id="exportBtn2">导出订单</button>
 </div>
 <script>
@@ -452,7 +514,7 @@ function render(query){
   currentRows = rows.slice(0,300); $list.innerHTML = currentRows.map((p,i)=>card(p,false,i)).join('');
 }
 function orderRows(){ return selectedProducts().map(p=>({p, qty:qtyOf(p.sku)})).filter(x=>x.qty>0); }
-function updateCnt(){ const rows=orderRows(); const boxes=rows.reduce((a,x)=>a+x.qty,0); $cnt.textContent = '已选 ' + rows.length + ' 种 · ' + boxes + ' 箱'; }
+function updateCnt(){ const rows=orderRows(); const boxes=rows.reduce((a,x)=>a+x.qty,0); $cnt.textContent = '已选 ' + rows.length + ' 种 · ' + boxes + ' 箱'; const cb=document.getElementById('cartBtn'); if(cb) cb.textContent = '购物车 ' + rows.length + ' 种 · ' + boxes + ' 箱'; updateCartSummary(); }
 function selectedProducts(){
   return PRODUCTS.filter(p=>selected.has(p.sku));
 }
@@ -493,6 +555,7 @@ function renderCustomers(){
   sel.value = customerStore.currentId || '';
   const cur=currentCustomer();
   document.getElementById('exportCustomer').value = cur ? customerLabel(cur) : '未选择';
+  const cartEl=document.getElementById('cart'); if(cartEl && !cartEl.hidden) renderCartCustomer();
   document.getElementById('customerList').innerHTML = customerStore.customers.map(c=>`
     <div class="custrow"><div><strong>${esc(customerLabel(c))}</strong><small>${esc([c.contact,c.phone,c.shipTo?'Ship-to '+c.shipTo:''].filter(Boolean).join(' · '))}</small></div>
     <div><button type="button" class="btn-soft" data-cust-use="${esc(c.id)}">选用</button> <button type="button" class="btn-soft" data-cust-edit="${esc(c.id)}">编辑</button> <button type="button" class="btn-soft" data-cust-del="${esc(c.id)}">删除</button></div></div>`).join('') || '<p>还没有客户，请在上面新增。</p>';
@@ -560,36 +623,135 @@ function orderText(cur, rows, ext){
   return [`Roxy 订单 ${date}`,'客户：'+customerLabel(cur),cur.contact?'联系人：'+cur.contact:'',cur.phone?'电话：'+cur.phone:'',cur.address?'地址：'+cur.address:'',cur.shipTo?'Ship-to Code：'+cur.shipTo:'',ext?'PO / External Document No.：'+ext:'','',...lines,'',`共 ${rows.length} 种，${boxes} 箱`].filter(x=>x!=='').join('\n');
 }
 function showExportPreview(text){ const ta=document.getElementById('exportPreview'); ta.value=text; document.getElementById('exportPanel').style.display='block'; }
+async function doCopyTsv(){
+  const v=validateExport(); if(!v) return;
+  const tsv=toTSV(bcTable(v.cur,v.rows,v.ext)); showExportPreview(tsv);
+  try{ await navigator.clipboard.writeText(tsv); alert('已复制 TSV，可粘贴到 Excel / BC Edit in Excel'); }
+  catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 TSV'); }
+}
+function doDownloadCsv(){
+  const v=validateExport(); if(!v) return;
+  const csv='\ufeff'+toCSV(bcTable(v.cur,v.rows,v.ext)); showExportPreview(csv);
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='roxy-order-'+v.cur.no+'-'+new Date().toISOString().slice(0,10)+'.csv'; a.click();
+}
+function doEmailOrder(){
+  const v=validateExport(); if(!v) return;
+  const date=new Date().toISOString().slice(0,10);
+  const subject='Roxy 订单 - '+v.cur.name+' - '+date;
+  const body=orderText(v.cur,v.rows,v.ext); showExportPreview(body);
+  location.href='mailto:'+encodeURIComponent(v.cur.email||'')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
+}
+function doSmsOrder(){
+  const v=validateExport(); if(!v) return;
+  const body=orderText(v.cur,v.rows,v.ext); showExportPreview(body);
+  const phone=(v.cur.phone||'').replace(/[^+\d]/g,'');
+  location.href=phone ? ('sms:'+phone+'&body='+encodeURIComponent(body)) : ('sms:&body='+encodeURIComponent(body));
+}
 function initExport(){
-  const open=()=>{ const p=document.getElementById('exportPanel'); p.style.display=p.style.display==='block'?'none':'block'; renderCustomers(); if(p.style.display==='block') p.scrollIntoView({behavior:'smooth'}); };
-  document.getElementById('exportBtn').onclick=open;
-  document.getElementById('exportBtn2').onclick=open;
-  document.getElementById('copyTsv').onclick=async()=>{
-    const v=validateExport(); if(!v) return;
-    const tsv=toTSV(bcTable(v.cur,v.rows,v.ext)); showExportPreview(tsv);
-    try{ await navigator.clipboard.writeText(tsv); alert('已复制 TSV，可粘贴到 Excel / BC Edit in Excel'); }
-    catch(e){ const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 TSV'); }
+  // 导出前先打开购物车核对，核对没问题再在购物车里真正导出
+  document.getElementById('exportBtn').onclick=openCart;
+  document.getElementById('exportBtn2').onclick=openCart;
+  document.getElementById('copyTsv').onclick=doCopyTsv;
+  document.getElementById('downloadCsv').onclick=doDownloadCsv;
+  document.getElementById('emailOrder').onclick=doEmailOrder;
+  document.getElementById('smsOrder').onclick=doSmsOrder;
+  document.getElementById('cartCopyTsv').onclick=doCopyTsv;
+  document.getElementById('cartDownloadCsv').onclick=doDownloadCsv;
+  document.getElementById('cartEmailOrder').onclick=doEmailOrder;
+  document.getElementById('cartSmsOrder').onclick=doSmsOrder;
+  const ext=document.getElementById('extDoc'), extCart=document.getElementById('extDocCart');
+  ext.addEventListener('input', ()=>{ extCart.value=ext.value; });
+  extCart.addEventListener('input', ()=>{ ext.value=extCart.value; });
+}
+// ---- cart (购物车核对) ----
+function cartTotals(rows){
+  let boxes=0, total=0, noPrice=0;
+  rows.forEach(({p,qty})=>{ boxes+=qty; const pr=parseFloat(unitPriceOf(p.sku)); if(isNaN(pr)) noPrice++; else total+=pr*qty; });
+  return {kinds:rows.length, boxes, total, noPrice};
+}
+function updateCartSummary(){
+  const el=document.getElementById('cartSummary'); if(!el) return;
+  const t=cartTotals(orderRows());
+  el.innerHTML = '共 ' + t.kinds + ' 种 · ' + t.boxes + ' 箱 · 总金额 $' + money(t.total) + (t.noPrice ? '<small>其中 ' + t.noPrice + ' 行未填单价，未计入总金额</small>' : '');
+  const dis = !t.kinds;
+  ['cartExportBtn','cartCopyTsv','cartDownloadCsv','cartEmailOrder','cartSmsOrder'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=dis; });
+}
+function renderCartCustomer(){
+  const el=document.getElementById('cartCustomer'); if(!el) return;
+  const cur=currentCustomer();
+  if(!cur){
+    el.innerHTML = '<span class="warn">还没选客户</span>，导出前请先选客户。<br><button type="button" class="btn-soft" id="cartPickCustomer">去选客户</button>';
+    document.getElementById('cartPickCustomer').onclick=()=>{ closeCart(); const sel=document.getElementById('customerSelect'); sel.scrollIntoView({behavior:'smooth',block:'center'}); sel.focus(); };
+    return;
+  }
+  el.innerHTML = '客户：<strong>' + esc(customerLabel(cur)) + '</strong>'
+    + (cur.contact ? '<br>联系人：' + esc(cur.contact) : '')
+    + (cur.shipTo ? '<br>Ship-to Code：' + esc(cur.shipTo) : '<br>Ship-to Code：<span class="warn">未填</span>');
+}
+function renderCart(){
+  renderCartCustomer();
+  const wrap=document.getElementById('cartRows');
+  const rows=orderRows();
+  if(!rows.length){
+    wrap.innerHTML = '<div class="cart-empty">购物车是空的。<br>先在产品列表里填数量，再回来核对。</div>';
+  }else{
+    wrap.innerHTML = rows.map(({p,qty})=>{
+      const price=unitPriceOf(p.sku); const pr=parseFloat(price);
+      const amount = isNaN(pr) ? '—' : '$' + money(pr*qty);
+      return `<div class="cart-row" data-sku="${esc(p.sku)}">
+        <img src="${esc(photo(p))}" alt="${esc(p.name||'')}" referrerpolicy="no-referrer" loading="lazy">
+        <div class="cart-info">
+          <div class="cart-name">${esc(p.name_en||p.name||'')}</div>
+          ${p.name_zh?`<div class="cart-name-zh">${esc(p.name_zh)}</div>`:''}
+          <div class="cart-meta">SKU ${esc(p.sku)}${p.pack?' · '+esc(p.pack):''}</div>
+          <div class="cart-price">单价 ${price?'$'+esc(price):'—'} · 行金额 <span class="cart-amount">${amount}</span></div>
+        </div>
+        <div class="cart-ctrl">${qtyHTML(p.sku)}<button type="button" class="cart-del" data-del="${esc(p.sku)}">删除</button></div>
+      </div>`;
+    }).join('');
+  }
+  updateCartSummary();
+}
+function openCart(){
+  if(isGuest) return;
+  renderCart();
+  document.getElementById('extDocCart').value=document.getElementById('extDoc').value;
+  document.getElementById('cartExportActions').classList.remove('open');
+  document.getElementById('cart').hidden=false;
+  document.body.classList.add('cart-open');
+}
+function closeCart(){
+  document.getElementById('cart').hidden=true;
+  document.body.classList.remove('cart-open');
+}
+function initCart(){
+  document.getElementById('cartBtn').onclick=openCart;
+  document.getElementById('cartClose').onclick=closeCart;
+  document.getElementById('cartBackdrop').onclick=closeCart;
+  document.getElementById('cartContinue').onclick=closeCart;
+  document.getElementById('cartExportBtn').onclick=()=>{
+    if(!orderRows().length){ alert('购物车是空的，请先选产品并填数量'); return; }
+    document.getElementById('cartExportActions').classList.toggle('open');
   };
-  document.getElementById('downloadCsv').onclick=()=>{
-    const v=validateExport(); if(!v) return;
-    const csv='\ufeff'+toCSV(bcTable(v.cur,v.rows,v.ext)); showExportPreview(csv);
-    const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
-    const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
-    a.download='roxy-order-'+v.cur.no+'-'+new Date().toISOString().slice(0,10)+'.csv'; a.click();
-  };
-  document.getElementById('emailOrder').onclick=()=>{
-    const v=validateExport(); if(!v) return;
-    const date=new Date().toISOString().slice(0,10);
-    const subject='Roxy 订单 - '+v.cur.name+' - '+date;
-    const body=orderText(v.cur,v.rows,v.ext); showExportPreview(body);
-    location.href='mailto:'+encodeURIComponent(v.cur.email||'')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
-  };
-  document.getElementById('smsOrder').onclick=()=>{
-    const v=validateExport(); if(!v) return;
-    const body=orderText(v.cur,v.rows,v.ext); showExportPreview(body);
-    const phone=(v.cur.phone||'').replace(/[^+\d]/g,'');
-    location.href=phone ? ('sms:'+phone+'&body='+encodeURIComponent(body)) : ('sms:&body='+encodeURIComponent(body));
-  };
+  const rowsEl=document.getElementById('cartRows');
+  rowsEl.addEventListener('click', e=>{
+    const del=e.target.closest('[data-del]');
+    if(del){ setQty(del.getAttribute('data-del'), 0); renderCart(); return; }
+    if(handleQtyClick(e)) renderCart();
+  });
+  rowsEl.addEventListener('input', e=>{
+    const input=e.target.closest('.qty-input'); if(!input) return;
+    const sku=input.closest('.qty').getAttribute('data-sku');
+    setQty(sku, input.value);
+    if(document.activeElement===input) input.value=input.value.replace(/[^\d]/g,'');
+    const qty=qtyOf(sku);
+    if(!qty){ renderCart(); return; }
+    const row=input.closest('.cart-row'); const pr=parseFloat(unitPriceOf(sku));
+    const amt=row && row.querySelector('.cart-amount'); if(amt) amt.textContent = isNaN(pr) ? '—' : '$' + money(pr*qty);
+    updateCartSummary();
+  });
 }
 // quantity controls (list + detail)
 function handleQtyClick(e){
@@ -605,12 +767,12 @@ function handleQtyInput(e){
   if(document.activeElement===input) input.value=input.value.replace(/[^\d]/g,'');
   return true;
 }
-buildCategories(); initCustomers(); initExport();
+buildCategories(); initCustomers(); initExport(); initCart();
 
 $list.addEventListener('click', e=>{ if(handleQtyClick(e)) return; if(e.target.closest('.pick,textarea,input,button,a')) return; const art=e.target.closest('.card.compact'); if(!art) return; const idx=Number(art.getAttribute('data-idx')); openDetail(currentRows[idx]); });
 document.getElementById('detailClose').onclick = closeDetail;
 document.getElementById('detailBackdrop').onclick = closeDetail;
-document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeDetail(); });
+document.addEventListener('keydown', e=>{ if(e.key==='Escape'){ closeDetail(); closeCart(); } });
 document.getElementById('detailBody').addEventListener('click', e=>{ handleQtyClick(e); });
 document.getElementById('detailBody').addEventListener('input', e=>{ if(handleQtyInput(e)) return; const ta=e.target.closest('.note'); if(ta){ const sku=ta.getAttribute('data-sku'); notes[sku]=ta.value; if(!ta.value) delete notes[sku]; saveNotes(); return; } const box=e.target.closest('.quote'); if(!box) return; const sku=box.getAttribute('data-sku'); quotes[sku]={unit:box.querySelector('.q-unit').value.trim(),promoUnit:box.querySelector('.q-promo-unit').value.trim(),promo:box.querySelector('.q-promo').value.trim()}; if(!quotes[sku].unit && !quotes[sku].promoUnit && !quotes[sku].promo) delete quotes[sku]; saveQuotes(); });
 document.getElementById('detailBody').addEventListener('change', e=>{ const box=e.target.closest('.pick'); if(!box) return; const sku=box.getAttribute('data-sku'); if(box.checked){ selected.add(sku); if(!qtyOf(sku)) quantities[sku]=1; } else { selected.delete(sku); delete quantities[sku]; } saveOrderState(); syncQtyUI(sku); document.querySelectorAll('.card[data-sku="'+sku+'"]').forEach(c=>{ c.classList.toggle('picked',box.checked); const pick=c.querySelector('.pick'); if(pick) pick.checked=box.checked; }); updateCnt(); });
@@ -683,7 +845,7 @@ document.getElementById('clear').onclick = ()=>{
     box.checked = false;
     box.closest('.card')?.classList.remove('picked');
   });
-  updateCnt();
+  updateCnt(); if(!document.getElementById('cart').hidden) renderCart();
 };
 document.getElementById('share').onclick = async ()=>{
   if(!selected.size){ alert('请先勾选要分享的产品'); return; }
