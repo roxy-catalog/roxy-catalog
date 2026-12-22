@@ -98,8 +98,6 @@ body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty,body.gue
 .cart-cust{background:#fff;border-radius:14px;padding:14px;font-size:16px;line-height:1.55;margin-bottom:12px}
 .cart-cust .warn{color:#8a4b08;font-weight:800}
 .cart-cust button{margin-top:8px}
-.cart-ext{display:block;background:#fff;border-radius:14px;padding:14px;font-size:15px;font-weight:700;color:#444;margin-bottom:12px}
-.cart-ext input{width:100%;margin-top:6px;border:1px solid #ccc;border-radius:10px;padding:12px;font-size:17px}
 .cart-row{display:flex;gap:12px;background:#fff;border-radius:14px;padding:12px;margin-bottom:10px;align-items:flex-start}
 .cart-row img{width:76px;height:76px;object-fit:contain;background:#f7f7f2;border-radius:10px;flex:0 0 auto}
 .cart-info{flex:1;min-width:0}
@@ -171,9 +169,8 @@ body.cart-open{overflow:hidden}
   <div id="customerList"></div>
 </section>
 <section class="panel" id="exportPanel">
-  <h2>导出订单（匹配 Business Central）</h2>
+  <h2>导出订单</h2>
   <div class="grid">
-    <label>External Document No.（PO 号，可空）<input id="extDoc" placeholder="客户 PO 号"></label>
     <label>当前客户<input id="exportCustomer" readonly></label>
   </div>
   <div class="actions">
@@ -182,7 +179,7 @@ body.cart-open{overflow:hidden}
     <button type="button" class="btn-soft" id="emailOrder">发邮件</button>
     <button type="button" class="btn-soft" id="smsOrder">发短信</button>
   </div>
-  <p style="font-size:14px;color:#555;line-height:1.5">TSV 可粘贴到 Excel / BC Edit in Excel；字段含 Customer No.、Ship-to Code、External Document No.、Type、No.、Quantity、Unit Price。Unit Price 取详情页报价（散买单价优先），没填则为空。</p>
+  <p style="font-size:14px;color:#555;line-height:1.5">导出只含四字段：Account Number、Item Number、Product Name、Quantity。TSV 可粘贴到 Excel。</p>
   <textarea id="exportPreview" readonly placeholder="点上面任意导出按钮后，这里显示预览"></textarea>
 </section>
 <div class="list" id="list"></div>
@@ -203,7 +200,6 @@ body.cart-open{overflow:hidden}
     <div class="cart-head"><h2>购物车核对</h2><button type="button" class="cart-close" id="cartClose" aria-label="关闭购物车">×</button></div>
     <div class="cart-body">
       <div class="cart-cust" id="cartCustomer"></div>
-      <label class="cart-ext">External Document No.（PO 号，可空）<input id="extDocCart" placeholder="客户 PO 号"></label>
       <div id="cartRows"></div>
     </div>
     <div class="cart-foot">
@@ -600,38 +596,37 @@ function initCustomers(){
     reader.readAsText(file);
   };
 }
-// ---- export (Business Central) ----
+// ---- export (four fields only) ----
 function unitPriceOf(sku){ const q=quotes[sku]||{}; return (q.unit||q.promoUnit||'').trim(); }
 function validateExport(){
   const cur=currentCustomer();
   if(!cur){ alert('请先选择客户（没有客户请点“客户资料”新增）'); return null; }
+  if(!String(cur.no||'').trim()){ alert('当前客户没有客户号，请先在“客户资料”里补 Account Number'); return null; }
   const rows=orderRows();
   if(!rows.length){ alert('请先选产品并填数量（数量不能为 0）'); return null; }
-  return {cur, rows, ext:document.getElementById('extDoc').value.trim()};
+  return {cur, rows};
 }
-function bcTable(cur, rows, ext){
-  const head=['Customer No.','Ship-to Code','External Document No.','Type','No.','Description','Pack','Quantity','Unit Price'];
-  const body=rows.map(({p,qty})=>[cur.no,cur.shipTo||'',ext,'Item',p.sku,p.name||'',p.pack||'',qty,unitPriceOf(p.sku)]);
+function productNameOf(p){ return p.name_zh || p.name_en || p.name || ''; }
+function orderTable(cur, rows){
+  const head=['Account Number','Item Number','Product Name','Quantity'];
+  const body=rows.map(({p,qty})=>[cur.no,p.sku,productNameOf(p),qty]);
   return [head].concat(body);
 }
 function toTSV(table){ return table.map(r=>r.map(v=>String(v==null?'':v).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n'); }
 function toCSV(table){ return table.map(r=>r.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\r\n'); }
-function orderText(cur, rows, ext){
-  const date=new Date().toISOString().slice(0,10);
-  const boxes=rows.reduce((a,x)=>a+x.qty,0);
-  const lines=rows.map(({p,qty},i)=>`${i+1}. ${p.sku} ${p.name||''}${p.pack?' ('+p.pack+')':''} × ${qty} 箱${unitPriceOf(p.sku)?' @ '+unitPriceOf(p.sku):''}`);
-  return [`Roxy 订单 ${date}`,'客户：'+customerLabel(cur),cur.contact?'联系人：'+cur.contact:'',cur.phone?'电话：'+cur.phone:'',cur.address?'地址：'+cur.address:'',cur.shipTo?'Ship-to Code：'+cur.shipTo:'',ext?'PO / External Document No.：'+ext:'','',...lines,'',`共 ${rows.length} 种，${boxes} 箱`].filter(x=>x!=='').join('\n');
+function orderText(cur, rows){
+  return toTSV(orderTable(cur, rows));
 }
 function showExportPreview(text){ const ta=document.getElementById('exportPreview'); ta.value=text; document.getElementById('exportPanel').style.display='block'; }
 async function doCopyTsv(){
   const v=validateExport(); if(!v) return;
-  const tsv=toTSV(bcTable(v.cur,v.rows,v.ext)); showExportPreview(tsv);
-  try{ await navigator.clipboard.writeText(tsv); alert('已复制 TSV，可粘贴到 Excel / BC Edit in Excel'); }
+  const tsv=toTSV(orderTable(v.cur,v.rows)); showExportPreview(tsv);
+  try{ await navigator.clipboard.writeText(tsv); alert('已复制 TSV，可粘贴到 Excel'); }
   catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 TSV'); }
 }
 function doDownloadCsv(){
   const v=validateExport(); if(!v) return;
-  const csv='\ufeff'+toCSV(bcTable(v.cur,v.rows,v.ext)); showExportPreview(csv);
+  const csv='\ufeff'+toCSV(orderTable(v.cur,v.rows)); showExportPreview(csv);
   const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
   a.download='roxy-order-'+v.cur.no+'-'+new Date().toISOString().slice(0,10)+'.csv'; a.click();
@@ -640,12 +635,12 @@ function doEmailOrder(){
   const v=validateExport(); if(!v) return;
   const date=new Date().toISOString().slice(0,10);
   const subject='Roxy 订单 - '+v.cur.name+' - '+date;
-  const body=orderText(v.cur,v.rows,v.ext); showExportPreview(body);
+  const body=orderText(v.cur,v.rows); showExportPreview(body);
   location.href='mailto:'+encodeURIComponent(v.cur.email||'')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
 }
 function doSmsOrder(){
   const v=validateExport(); if(!v) return;
-  const body=orderText(v.cur,v.rows,v.ext); showExportPreview(body);
+  const body=orderText(v.cur,v.rows); showExportPreview(body);
   const phone=(v.cur.phone||'').replace(/[^+\d]/g,'');
   location.href=phone ? ('sms:'+phone+'&body='+encodeURIComponent(body)) : ('sms:&body='+encodeURIComponent(body));
 }
@@ -661,9 +656,6 @@ function initExport(){
   document.getElementById('cartDownloadCsv').onclick=doDownloadCsv;
   document.getElementById('cartEmailOrder').onclick=doEmailOrder;
   document.getElementById('cartSmsOrder').onclick=doSmsOrder;
-  const ext=document.getElementById('extDoc'), extCart=document.getElementById('extDocCart');
-  ext.addEventListener('input', ()=>{ extCart.value=ext.value; });
-  extCart.addEventListener('input', ()=>{ ext.value=extCart.value; });
 }
 // ---- cart (购物车核对) ----
 function cartTotals(rows){
@@ -717,7 +709,6 @@ function renderCart(){
 function openCart(){
   if(isGuest) return;
   renderCart();
-  document.getElementById('extDocCart').value=document.getElementById('extDoc').value;
   document.getElementById('cartExportActions').classList.remove('open');
   document.getElementById('cart').hidden=false;
   document.body.classList.add('cart-open');
