@@ -178,8 +178,9 @@ body.cart-open{overflow:hidden}
     <button type="button" class="btn-soft" id="downloadCsv">下载 CSV</button>
     <button type="button" class="btn-soft" id="emailOrder">发邮件</button>
     <button type="button" class="btn-soft" id="smsOrder">发短信</button>
+    <button type="button" class="btn-main" id="copyBcPaste">复制 BC 粘贴版</button>
   </div>
-  <p style="font-size:14px;color:#555;line-height:1.5">导出只含四字段：Account Number、Item Number、Product Name、Quantity。TSV 可粘贴到 Excel。</p>
+  <p style="font-size:14px;color:#555;line-height:1.5">导出只含四字段：Account Number、Item Number、Product Name、Quantity。TSV 可粘贴到 Excel。「复制 BC 粘贴版」按 BC 订单行列序对齐（Type/No./空/空/MAIN/空/空/Quantity），在 BC 订单行第一格粘贴。</p>
   <textarea id="exportPreview" readonly placeholder="点上面任意导出按钮后，这里显示预览"></textarea>
 </section>
 <div class="list" id="list"></div>
@@ -213,6 +214,7 @@ body.cart-open{overflow:hidden}
         <button type="button" class="btn-soft" id="cartDownloadCsv">下载 CSV</button>
         <button type="button" class="btn-soft" id="cartEmailOrder">发邮件</button>
         <button type="button" class="btn-soft" id="cartSmsOrder">发短信</button>
+        <button type="button" class="btn-main" id="cartCopyBcPaste">复制 BC 粘贴版</button>
       </div>
     </div>
   </div>
@@ -617,12 +619,22 @@ function toCSV(table){ return table.map(r=>r.map(v=>'"'+String(v==null?'':v).rep
 function orderText(cur, rows){
   return toTSV(orderTable(cur, rows));
 }
+// BC 订单行列序对齐粘贴版（无表头）：Type | No. | Item Reference No. | Description | Location Code | Qty. Available | Qty. Avail. to Take | Quantity
+function bcPasteText(rows){
+  return rows.map(({p,qty})=>['Item',p.sku,'','','MAIN','','',qty].join('\t')).join('\n');
+}
 function showExportPreview(text){ const ta=document.getElementById('exportPreview'); ta.value=text; document.getElementById('exportPanel').style.display='block'; }
 async function doCopyTsv(){
   const v=validateExport(); if(!v) return;
   const tsv=toTSV(orderTable(v.cur,v.rows)); showExportPreview(tsv);
   try{ await navigator.clipboard.writeText(tsv); alert('已复制 TSV，可粘贴到 Excel'); }
   catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 TSV'); }
+}
+async function doCopyBcPaste(){
+  const v=validateExport(); if(!v) return;
+  const text=bcPasteText(v.rows); showExportPreview(text);
+  try{ await navigator.clipboard.writeText(text); alert('已复制 BC 粘贴版，在 BC 订单行第一格（Type）粘贴'); }
+  catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 BC 粘贴版'); }
 }
 function doDownloadCsv(){
   const v=validateExport(); if(!v) return;
@@ -652,10 +664,12 @@ function initExport(){
   document.getElementById('downloadCsv').onclick=doDownloadCsv;
   document.getElementById('emailOrder').onclick=doEmailOrder;
   document.getElementById('smsOrder').onclick=doSmsOrder;
+  document.getElementById('copyBcPaste').onclick=doCopyBcPaste;
   document.getElementById('cartCopyTsv').onclick=doCopyTsv;
   document.getElementById('cartDownloadCsv').onclick=doDownloadCsv;
   document.getElementById('cartEmailOrder').onclick=doEmailOrder;
   document.getElementById('cartSmsOrder').onclick=doSmsOrder;
+  document.getElementById('cartCopyBcPaste').onclick=doCopyBcPaste;
 }
 // ---- cart (购物车核对) ----
 function cartTotals(rows){
@@ -668,7 +682,7 @@ function updateCartSummary(){
   const t=cartTotals(orderRows());
   el.innerHTML = '共 ' + t.kinds + ' 种 · ' + t.boxes + ' 箱 · 总金额 $' + money(t.total) + (t.noPrice ? '<small>其中 ' + t.noPrice + ' 行未填单价，未计入总金额</small>' : '');
   const dis = !t.kinds;
-  ['cartExportBtn','cartCopyTsv','cartDownloadCsv','cartEmailOrder','cartSmsOrder'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=dis; });
+  ['cartExportBtn','cartCopyTsv','cartDownloadCsv','cartEmailOrder','cartSmsOrder','cartCopyBcPaste'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=dis; });
 }
 function renderCartCustomer(){
   const el=document.getElementById('cartCustomer'); if(!el) return;
