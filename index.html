@@ -152,7 +152,7 @@ body.cart-open{overflow:hidden}
   <h2>客户资料（只存在这台手机/浏览器）</h2>
   <div class="grid">
     <label>客户号码 *<input id="custNo" placeholder="例如 100139"></label>
-    <label>客户名称 *<input id="custName" placeholder="客户/门店名称"></label>
+    <label>客户名称<input id="custName" placeholder="客户/门店名称（选填）"></label>
     <label>联系人<input id="custContact" placeholder="联系人姓名"></label>
     <label>电话<input id="custPhone" type="tel" placeholder="电话"></label>
     <label>邮箱<input id="custEmail" type="email" placeholder="发邮件导出时使用"></label>
@@ -549,7 +549,7 @@ function buildCategories(){
   });
 }
 // ---- customers ----
-function customerLabel(c){ return (c.no?c.no+' · ':'') + c.name; }
+function customerLabel(c){ const name=String(c.name||'').trim(); return name ? ((c.no?c.no+' · ':'') + name) : String(c.no||'（未填号码）'); }
 function renderCustomers(){
   const sel=document.getElementById('customerSelect');
   sel.innerHTML = '<option value="">请选择客户</option>' + customerStore.customers.map(c=>`<option value="${esc(c.id)}">${esc(customerLabel(c))}</option>`).join('');
@@ -578,7 +578,7 @@ function initCustomers(){
   document.getElementById('custNew').onclick=()=>fillCustomerForm(null);
   document.getElementById('custSave').onclick=()=>{
     const c={id:editingCustomerId||('c'+Date.now()),no:document.getElementById('custNo').value.trim(),name:document.getElementById('custName').value.trim(),contact:document.getElementById('custContact').value.trim(),phone:document.getElementById('custPhone').value.trim(),email:document.getElementById('custEmail').value.trim(),shipTo:document.getElementById('custShipTo').value.trim(),address:document.getElementById('custAddress').value.trim()};
-    if(!c.no || !c.name){ alert('请填客户号码和客户名称'); return; }
+    if(!c.no){ alert('请填客户号码（Account Number）'); return; }
     const i=customerStore.customers.findIndex(x=>x.id===c.id);
     if(i>=0) customerStore.customers[i]=c; else customerStore.customers.push(c);
     customerStore.currentId=c.id; editingCustomerId=c.id; saveCustomers(); renderCustomers(); alert('客户已保存：'+customerLabel(c));
@@ -659,7 +659,7 @@ function doDownloadCsv(){
 function doEmailOrder(){
   const v=validateExport(); if(!v) return;
   const date=new Date().toISOString().slice(0,10);
-  const subject='Roxy 订单 - '+v.cur.name+' - '+date;
+  const subject='Roxy 订单 - '+(String(v.cur.name||'').trim()||v.cur.no)+' - '+date;
   const body=orderText(v.cur,v.rows); showExportPreview(body);
   location.href='mailto:'+encodeURIComponent(v.cur.email||'')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
 }
