@@ -139,6 +139,14 @@ body.guest #scanOverlay{display:none!important}
 #scanStatus.err{background:#8b2e2e}
 #scanChoices{display:none;gap:8px;padding:10px 16px;background:#222;flex-wrap:wrap}
 #scanChoices button{flex:1;min-width:150px;border:0;border-radius:10px;padding:14px 10px;font-size:15px;font-weight:800;background:#fff;color:#222;min-height:52px}
+#scanQty{display:none;align-items:center;gap:12px;padding:12px 16px;background:#222}
+#scanQty.open{display:flex}
+#scanQtyName{flex:1;min-width:0;font-size:16px;font-weight:800;line-height:1.35;overflow-wrap:anywhere}
+#scanQtyName small{display:block;font-size:13px;font-weight:600;color:#cfd8d3;margin-top:2px}
+.scan-qty-ctrl{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.scan-qty-ctrl button{border:0;border-radius:12px;width:56px;height:56px;font-size:28px;font-weight:800;background:var(--gold);color:#222;cursor:pointer}
+.scan-qty-ctrl input{width:64px;height:56px;border:0;border-radius:12px;text-align:center;font-size:22px;font-weight:800}
+.scan-qty-ctrl span{font-size:16px;font-weight:700}
 .scan-manual{display:flex;gap:8px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#111}
 .scan-manual input{flex:1;border:0;border-radius:10px;padding:14px 12px;font-size:17px;min-width:0}
 .scan-manual button{border:0;border-radius:10px;padding:14px 18px;font-size:16px;font-weight:800;background:var(--gold);color:#222;min-height:52px}
@@ -259,6 +267,7 @@ body.guest #scanOverlay{display:none!important}
   <div id="scanView"><video id="scanVideo" playsinline muted></video><div id="scanReader"></div><div class="scan-frame"></div></div>
   <div id="scanStatus">把条码对准框内，扫到自动加入购物车，可连续扫。</div>
   <div id="scanChoices"></div>
+  <div id="scanQty"><div id="scanQtyName"></div><div class="scan-qty-ctrl"><button type="button" id="scanQtyMinus" aria-label="减少数量">−</button><input id="scanQtyInput" type="number" inputmode="numeric" min="0" max="9999" aria-label="当前产品数量（箱）"><span>箱</span><button type="button" id="scanQtyPlus" aria-label="增加数量">+</button></div></div>
   <div class="scan-manual"><input id="scanManual" inputmode="numeric" placeholder="手动输入条码号"><button type="button" id="scanManualBtn">加入</button></div>
 </div>
 <script>
@@ -966,12 +975,35 @@ updateCnt();
 const BARCODE_INDEX = (()=>{ const m=new Map(); const add=(k,p)=>{ if(!k) return; if(!m.has(k)) m.set(k,[]); if(!m.get(k).some(x=>x.sku===p.sku)) m.get(k).push(p); };
   PRODUCTS.forEach(p=>{ const b=String(p.barcode||'').replace(/\D/g,''); if(!b) return; add(b,p); add(b.replace(/^0+/,''),p); if(b.length===12) add('0'+b,p); if(b.length===13&&b[0]==='0') add(b.slice(1),p); }); return m; })();
 function findByBarcode(code){ const b=String(code||'').replace(/\D/g,''); if(!b) return []; return BARCODE_INDEX.get(b)||BARCODE_INDEX.get(b.replace(/^0+/,''))||[]; }
-let scanStream=null, scanTimer=null, scanLib=null, lastScan={code:'',at:0}, scanAudio=null;
+let scanStream=null, scanTimer=null, scanLib=null, lastScan={code:'',at:0}, scanAudio=null, currentScanProduct=null;
 function scanFeedback(ok){ try{ if(navigator.vibrate) navigator.vibrate(ok?80:[60,60,60]); }catch(e){}
   try{ scanAudio=scanAudio||new (window.AudioContext||window.webkitAudioContext)(); const o=scanAudio.createOscillator(),g=scanAudio.createGain(); o.frequency.value=ok?880:220; g.gain.value=0.08; o.connect(g); g.connect(scanAudio.destination); o.start(); o.stop(scanAudio.currentTime+0.12); }catch(e){} }
 function scanStatus(msg,err){ const el=document.getElementById('scanStatus'); el.textContent=msg; el.classList.toggle('err',!!err); }
-function addScannedProduct(p){ setQty(p.sku, qtyOf(p.sku)+1); saveOrderState(); syncQtyUI(p.sku); updateCnt(); scanFeedback(true);
-  scanStatus('已加入 '+p.sku+' '+(p.name_zh||p.name_en||p.name||'')+' ×'+qtyOf(p.sku)+' 箱，继续扫下一个。'); }
+function scanProductName(p){ return p.name_zh||p.name_en||p.name||''; }
+function renderScanQty(){
+  const box=document.getElementById('scanQty'); if(!box) return;
+  if(!currentScanProduct){ box.classList.remove('open'); return; }
+  box.classList.add('open');
+  document.getElementById('scanQtyName').innerHTML='';
+  const title=document.createElement('span'); title.textContent=currentScanProduct.sku+' '+scanProductName(currentScanProduct);
+  const hint=document.createElement('small'); hint.textContent=qtyOf(currentScanProduct.sku)>0?'需要多箱按 +，直接扫下一个默认 1 箱':'已移除，按 + 可重新加入';
+  document.getElementById('scanQtyName').append(title,hint);
+  const input=document.getElementById('scanQtyInput');
+  if(document.activeElement!==input) input.value=qtyOf(currentScanProduct.sku);
+}
+function setScanQty(qty){
+  if(!currentScanProduct) return;
+  const p=currentScanProduct;
+  setQty(p.sku, qty); renderScanQty();
+  if(qtyOf(p.sku)>0) scanStatus('已加入 '+p.sku+' '+scanProductName(p)+' ×'+qtyOf(p.sku)+' 箱，继续扫下一个。');
+  else scanStatus('已移除 '+p.sku+' '+scanProductName(p)+'，按 + 可重新加入，或继续扫下一个。');
+}
+function adjustScanQty(delta){ if(currentScanProduct) setScanQty(qtyOf(currentScanProduct.sku)+delta); }
+function addScannedProduct(p){
+  currentScanProduct=p;
+  setQty(p.sku, qtyOf(p.sku)+1); renderScanQty(); scanFeedback(true);
+  scanStatus('已加入 '+p.sku+' '+scanProductName(p)+' ×'+qtyOf(p.sku)+' 箱，继续扫下一个。');
+}
 function handleScanCode(code,force){
   const b=String(code||'').replace(/\D/g,''); if(!b) return false;
   const now=Date.now(); if(!force && b===lastScan.code && now-lastScan.at<1800) return false; lastScan={code:b,at:now};
@@ -1017,6 +1049,9 @@ document.getElementById('scanBtn').addEventListener('click',openScan);
 document.getElementById('scanClose').addEventListener('click',closeScan);
 document.getElementById('scanManualBtn').addEventListener('click',()=>{ const inp=document.getElementById('scanManual'); if(handleScanCode(inp.value,true)) inp.value=''; });
 document.getElementById('scanManual').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); document.getElementById('scanManualBtn').click(); } });
+document.getElementById('scanQtyMinus').addEventListener('click',()=>adjustScanQty(-1));
+document.getElementById('scanQtyPlus').addEventListener('click',()=>adjustScanQty(1));
+document.getElementById('scanQtyInput').addEventListener('change',e=>setScanQty(parseInt(e.target.value,10)||0));
 
 </script>
 </body>
