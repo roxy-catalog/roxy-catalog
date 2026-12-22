@@ -87,6 +87,8 @@ body.guest header h1{margin:0;}
 @media (max-width:639px){.panel{margin-left:8px;margin-right:8px}.panel .grid{grid-template-columns:1fr}.qty{gap:2px}.qty button{width:26px;height:34px;font-size:18px}.qty input{width:38px;height:34px;font-size:15px;padding:1px}.qty span{display:none}.bar{gap:6px;padding-left:8px;padding-right:8px}.bar button{padding:11px 10px;font-size:14px}.bar span{min-width:0;font-size:13px}}
 body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty,body.guest #cart{display:none!important}
 .bar .cart{background:var(--brand);color:#fff}
+.bar .new-order{background:#fff;color:var(--brand);border:2px solid var(--brand)!important}
+.custrow button.current{background:var(--brand);color:#fff;opacity:1}
 #cart{position:fixed;inset:0;z-index:40}
 #cart[hidden]{display:none}
 .cart-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.62)}
@@ -208,6 +210,7 @@ body.cart-open{overflow:hidden}
       <div class="cart-summary" id="cartSummary"></div>
       <div class="cart-actions">
         <button type="button" class="btn-soft" id="cartContinue">继续选品</button>
+        <button type="button" class="btn-soft" id="cartNewOrderBtn">新建订单</button>
         <button type="button" class="btn-main" id="cartExportBtn">没问题，导出订单</button>
       </div>
       <div class="cart-actions" id="cartExportActions">
@@ -224,6 +227,7 @@ body.cart-open{overflow:hidden}
 </div>
 <div class="bar">
   <span id="cnt">已选 0</span>
+  <button class="new-order" type="button" id="newOrderBtn">新建订单</button>
   <button class="clear" type="button" id="clear">取消选择</button>
   <button class="share" type="button" id="share">分享选中</button>
   <button class="cart" type="button" id="cartBtn">购物车</button>
@@ -252,9 +256,11 @@ if(!customerStore || !Array.isArray(customerStore.customers)){
   customerStore = {customers:[{id:'seed-tt',no:'100139',name:'T&T SUPERMARKET US INC.',contact:'',phone:'',email:'',address:'',shipTo:''}], currentId:'seed-tt'};
   localStorage.setItem('roxy_customers', JSON.stringify(customerStore));
 }
+customerStore.customers.forEach(c=>{ c.id=String(c.id||('c'+Date.now()+Math.random())); });
+customerStore.currentId=String(customerStore.currentId||'');
 let editingCustomerId = '';
 function saveCustomers(){ localStorage.setItem('roxy_customers', JSON.stringify(customerStore)); }
-function currentCustomer(){ return customerStore.customers.find(c=>c.id===customerStore.currentId) || null; }
+function currentCustomer(){ return customerStore.customers.find(c=>String(c.id)===String(customerStore.currentId)) || null; }
 function qtyOf(sku){ return Math.max(0, parseInt(quantities[sku]||0,10)||0); }
 function setQty(sku, qty){
   qty = Math.max(0, Math.min(9999, parseInt(qty,10)||0));
@@ -559,7 +565,7 @@ function renderCustomers(){
   const cartEl=document.getElementById('cart'); if(cartEl && !cartEl.hidden) renderCartCustomer();
   document.getElementById('customerList').innerHTML = customerStore.customers.map(c=>`
     <div class="custrow"><div><strong>${esc(customerLabel(c))}</strong><small>${esc([c.contact,c.phone,c.shipTo?'Ship-to '+c.shipTo:''].filter(Boolean).join(' · '))}</small></div>
-    <div><button type="button" class="btn-soft" data-cust-use="${esc(c.id)}">选用</button> <button type="button" class="btn-soft" data-cust-edit="${esc(c.id)}">编辑</button> <button type="button" class="btn-soft" data-cust-del="${esc(c.id)}">删除</button></div></div>`).join('') || '<p>还没有客户，请在上面新增。</p>';
+    <div><button type="button" class="btn-soft${String(c.id)===String(customerStore.currentId)?' current':''}" data-cust-use="${esc(c.id)}"${String(c.id)===String(customerStore.currentId)?' disabled':''}>${String(c.id)===String(customerStore.currentId)?'当前客户':'选用'}</button> <button type="button" class="btn-soft" data-cust-edit="${esc(c.id)}">编辑</button> <button type="button" class="btn-soft" data-cust-del="${esc(c.id)}">删除</button></div></div>`).join('') || '<p>还没有客户，请在上面新增。</p>';
 }
 function fillCustomerForm(c){
   editingCustomerId=c?c.id:'';
@@ -585,7 +591,7 @@ function initCustomers(){
   };
   document.getElementById('customerList').addEventListener('click', e=>{
     const use=e.target.closest('[data-cust-use]'), edit=e.target.closest('[data-cust-edit]'), del=e.target.closest('[data-cust-del]');
-    if(use){ customerStore.currentId=use.getAttribute('data-cust-use'); saveCustomers(); renderCustomers(); }
+    if(use){ customerStore.currentId=String(use.getAttribute('data-cust-use')); saveCustomers(); renderCustomers(); fillCustomerForm(currentCustomer()); document.getElementById('customerPanel').style.display='none'; const sel=document.getElementById('customerSelect'); sel.scrollIntoView({behavior:'smooth',block:'center'}); alert('已选用客户：'+customerLabel(currentCustomer())); }
     if(edit){ const c=customerStore.customers.find(x=>x.id===edit.getAttribute('data-cust-edit')); fillCustomerForm(c); window.scrollTo({top:0,behavior:'smooth'}); }
     if(del){ const id=del.getAttribute('data-cust-del'); const c=customerStore.customers.find(x=>x.id===id); if(c && confirm('删除客户 '+customerLabel(c)+'？')){ customerStore.customers=customerStore.customers.filter(x=>x.id!==id); if(customerStore.currentId===id) customerStore.currentId=''; saveCustomers(); renderCustomers(); } }
   });
@@ -597,7 +603,7 @@ function initCustomers(){
   document.getElementById('custImportFile').onchange=e=>{
     const file=e.target.files&&e.target.files[0]; if(!file) return;
     const reader=new FileReader();
-    reader.onload=()=>{ try{ const data=JSON.parse(reader.result); const arr=Array.isArray(data)?data:data.customers; if(!Array.isArray(arr)) throw new Error('bad'); customerStore={customers:arr,currentId:data.currentId||(arr[0]&&arr[0].id)||''}; saveCustomers(); renderCustomers(); alert('客户已恢复：'+arr.length+' 个'); }catch(err){ alert('无法读取客户备份文件'); } };
+    reader.onload=()=>{ try{ const data=JSON.parse(reader.result); const arr=Array.isArray(data)?data:data.customers; if(!Array.isArray(arr)) throw new Error('bad'); arr.forEach(c=>{ c.id=String(c.id||('c'+Date.now()+Math.random())); }); customerStore={customers:arr,currentId:String(data.currentId||(arr[0]&&arr[0].id)||'')}; saveCustomers(); renderCustomers(); alert('客户已恢复：'+arr.length+' 个'); }catch(err){ alert('无法读取客户备份文件'); } };
     reader.readAsText(file);
   };
 }
@@ -746,8 +752,26 @@ function closeCart(){
   document.getElementById('cart').hidden=true;
   document.body.classList.remove('cart-open');
 }
+function newOrder(){
+  const rows=orderRows();
+  if(!rows.length){ alert('购物车已经是空的，可以直接选产品开始新订单'); return; }
+  const cur=currentCustomer();
+  const keep=cur ? '当前客户「'+customerLabel(cur)+'」会保留。' : '当前没有选客户。';
+  if(!confirm('新建订单将清空已选的 '+rows.length+' 种产品和全部数量。'+keep+'确定新建吗？')) return;
+  selected.clear();
+  Object.keys(quantities).forEach(k=>delete quantities[k]);
+  saveOrderState();
+  document.querySelectorAll('.qty-input').forEach(i=>i.value='');
+  document.querySelectorAll('.pick').forEach(box=>{ box.checked=false; box.closest('.card')?.classList.remove('picked'); });
+  document.querySelectorAll('.card.picked').forEach(c=>c.classList.remove('picked'));
+  updateCnt();
+  closeCart();
+  alert('已新建订单，购物车已清空'+(cur?'，当前客户保留：'+customerLabel(cur):''));
+}
 function initCart(){
   document.getElementById('cartBtn').onclick=openCart;
+  document.getElementById('newOrderBtn').onclick=newOrder;
+  document.getElementById('cartNewOrderBtn').onclick=newOrder;
   document.getElementById('cartClose').onclick=closeCart;
   document.getElementById('cartBackdrop').onclick=closeCart;
   document.getElementById('cartContinue').onclick=closeCart;
