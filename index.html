@@ -181,7 +181,7 @@ body.cart-open{overflow:hidden}
     <button type="button" class="btn-main" id="copyBcPaste">复制 BC 粘贴版</button>
     <button type="button" class="btn-main" id="copyQuotePaste">复制 Quote 粘贴版</button>
   </div>
-  <p style="font-size:14px;color:#555;line-height:1.5">导出只含四字段：Account Number、Item Number、Product Name、Quantity。TSV 可粘贴到 Excel。「复制 BC 粘贴版」按 BC 订单行列序对齐（Type/空/No./空/空/MAIN/空/空/Quantity），在 BC 订单行第一格粘贴。「复制 Quote 粘贴版」按 BC Quote 产品行列序对齐（Type/空/No./空/空/Quantity），在 BC Quote 产品行第一格粘贴。</p>
+  <p style="font-size:14px;color:#555;line-height:1.5">导出只含四字段：Account Number、Item Number、Product Name、Quantity。TSV 可粘贴到 Excel。「复制 BC 粘贴版」按 BC 订单行列序对齐（Type/空/No./空/空/MAIN/空/空/Quantity），在 BC 订单行第一格粘贴。「复制 Quote 粘贴版」按 BC Quote 产品行粘贴映射对齐（Type/空/No./空/Quantity），在 BC Quote 产品行第一格粘贴。</p>
   <textarea id="exportPreview" readonly placeholder="点上面任意导出按钮后，这里显示预览"></textarea>
 </section>
 <div class="list" id="list"></div>
@@ -625,9 +625,9 @@ function orderText(cur, rows){
 function bcPasteText(rows){
   return rows.map(({p,qty})=>['Item','',p.sku,'','','MAIN','','',qty].join('\t')).join('\n');
 }
-// BC Quote 产品行列序对齐粘贴版（无表头，6 列）：Type | More Options(空) | No. | Description | Variant Code | Quantity
+// BC Quote 产品行粘贴版（无表头，5 列）：Type | More Options(空) | No. | Description(空) | Quantity。实测 BC 粘贴映射比可见列少一列，6 列版数量会错位进 Unit of Measure Code，故去掉 Variant Code 空列。
 function quotePasteText(rows){
-  return rows.map(({p,qty})=>['Item','',p.sku,'','',qty].join('\t')).join('\n');
+  return rows.map(({p,qty})=>['Item','',p.sku,'',qty].join('\t')).join('\n');
 }
 function showExportPreview(text){ const ta=document.getElementById('exportPreview'); ta.value=text; document.getElementById('exportPanel').style.display='block'; }
 async function doCopyTsv(){
