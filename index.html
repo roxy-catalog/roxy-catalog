@@ -250,15 +250,11 @@ header h1{display:none;}
     <label>当前客户<input id="exportCustomer" readonly></label>
   </div>
   <div class="actions">
-    <button type="button" class="btn-main" id="copyTsv">复制 TSV</button>
-    <button type="button" class="btn-soft" id="downloadCsv">下载 CSV</button>
     <button type="button" class="btn-soft" id="emailOrder">发邮件</button>
     <button type="button" class="btn-soft" id="smsOrder">发短信</button>
     <button type="button" class="btn-main" id="generateText">生成文本</button>
-    <button type="button" class="btn-main" id="copyOrderPaste">复制 Order 粘贴版</button>
-    <button type="button" class="btn-main" id="copyQuotePaste">复制 Quote 粘贴版</button>
   </div>
-  <p style="font-size:14px;color:#555;line-height:1.5">导出只含四字段：Account Number、Item Number、Product Name、Quantity。TSV 可粘贴到 Excel。「生成文本」生成订单纯文本，手机上可通过分享菜单存到备忘录，不支持分享时下载 .txt 并复制到剪贴板。「复制 Order 粘贴版」与「复制 Quote 粘贴版」格式一致、可互换（Type/空/No./空/Quantity/所选单位），在对应单据产品行第一格（Type）粘贴。Quote 已实测，Order 尚未实测。</p>
+  <p style="font-size:14px;color:#555;line-height:1.5">导出只含四字段：Account Number、Item Number、Product Name、Quantity。「生成文本」生成订单纯文本，手机上可通过分享菜单存到备忘录，不支持分享时下载 .txt 并复制到剪贴板。购物车里的「复制粘贴文本」为订单粘贴格式（Type/空/No./空/Quantity/所选单位），在 BC 单据产品行第一格（Type）粘贴。Quote 已实测，Order 尚未实测。</p>
   <textarea id="exportPreview" readonly placeholder="点上面任意导出按钮后，这里显示预览"></textarea>
 </section>
 <div class="list" id="list"></div>
@@ -291,12 +287,8 @@ header h1{display:none;}
       <div class="cart-actions" id="cartExportActions">
         <div class="export-main"><button type="button" class="btn-main" id="cartCopyPasteMain">复制粘贴文本</button><button type="button" class="btn-main" id="cartGenerateText">生成文本（订单格式）</button></div>
         <details class="more-export"><summary>更多方式</summary><div class="more-grid">
-        <button type="button" class="btn-main" id="cartCopyTsv">复制 TSV</button>
-        <button type="button" class="btn-soft" id="cartDownloadCsv">下载 CSV</button>
         <button type="button" class="btn-soft" id="cartEmailOrder">发邮件</button>
         <button type="button" class="btn-soft" id="cartSmsOrder">发短信</button>
-        <button type="button" class="btn-main" id="cartCopyOrderPaste">复制 Order 粘贴版</button>
-        <button type="button" class="btn-main" id="cartCopyQuotePaste">复制 Quote 粘贴版</button>
         </div></details>
       </div>
       <details class="paste-check"><summary>粘贴核对清单（点开看）</summary><div id="cartPasteCheck"></div></details>
@@ -796,9 +788,6 @@ function orderText(cur, rows){
 function orderPasteText(rows){
   return rows.map(({p,qty,unit})=>['Item','',p.sku,'',qty,unit||unitOf(p.sku)].join('\t')).join('\n');
 }
-function quotePasteText(rows){
-  return rows.map(({p,qty,unit})=>['Item','',p.sku,'',qty,unit||unitOf(p.sku)].join('\t')).join('\n');
-}
 function pasteCheckText(rows){
   const t=cartTotals(rows);
   const lines=['粘贴核对清单','行数：'+t.kinds+' 行','总箱数：'+t.boxes+' 箱'];
@@ -808,23 +797,11 @@ function pasteCheckText(rows){
   return lines.join('\n');
 }
 function showExportPreview(text){ const ta=document.getElementById('exportPreview'); ta.value=text; document.getElementById('exportPanel').style.display='block'; }
-async function doCopyTsv(){
-  const v=validateExport(); if(!v) return;
-  const tsv=toTSV(orderTable(v.cur,v.rows)); showExportPreview(tsv);
-  try{ await navigator.clipboard.writeText(tsv); alert('已复制 TSV，可粘贴到 Excel'); }
-  catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 TSV'); }
-}
 async function doCopyOrderPaste(){
   const v=validateExport(); if(!v) return;
   const text=orderPasteText(v.rows); showExportPreview(text);
   try{ await navigator.clipboard.writeText(text); alert('已复制粘贴文本，去 BC 订单产品行第一格（Type）按 Ctrl+V 粘贴；粘完对照下方核对清单的行数/数量/单位'+(isPublicMode()?'':'/预估金额')+'与 BC 行数'+(isPublicMode()?'':'/总价')); }
-  catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 Order 粘贴版'); }
-}
-async function doCopyQuotePaste(){
-  const v=validateExport(); if(!v) return;
-  const text=quotePasteText(v.rows); showExportPreview(text);
-  try{ await navigator.clipboard.writeText(text); alert('已复制 Quote 粘贴版（带每行所选单位），在 BC Quote 产品行第一格（Type）粘贴；粘完对照下方核对清单的行数/数量/单位'+(isPublicMode()?'':'/预估金额')+'与 BC 行数'+(isPublicMode()?'':'/总价')); }
-  catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 Quote 粘贴版'); }
+  catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制粘贴文本'); }
 }
 function localDateText(d){
   d=d||new Date();
@@ -873,13 +850,6 @@ async function doGenerateText(){
     alert('已生成订单格式文本并下载 .txt，打开全选复制后可直接粘进 BC 订单');
   }
 }
-function doDownloadCsv(){
-  const v=validateExport(); if(!v) return;
-  const csv='\ufeff'+toCSV(orderTable(v.cur,v.rows)); showExportPreview(csv);
-  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
-  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
-  a.download='roxy-order-'+v.cur.no+'-'+new Date().toISOString().slice(0,10)+'.csv'; a.click();
-}
 function doEmailOrder(){
   const v=validateExport(); if(!v) return;
   const date=new Date().toISOString().slice(0,10);
@@ -897,21 +867,13 @@ function initExport(){
   // 导出前先打开购物车核对，核对没问题再在购物车里真正导出
   document.getElementById('exportBtn').onclick=openCart;
   document.getElementById('exportBtn2').onclick=openCart;
-  document.getElementById('copyTsv').onclick=doCopyTsv;
-  document.getElementById('downloadCsv').onclick=doDownloadCsv;
   document.getElementById('emailOrder').onclick=doEmailOrder;
   document.getElementById('smsOrder').onclick=doSmsOrder;
   document.getElementById('generateText').onclick=doGenerateText;
-  document.getElementById('copyOrderPaste').onclick=doCopyOrderPaste;
-  document.getElementById('copyQuotePaste').onclick=doCopyQuotePaste;
-  document.getElementById('cartCopyTsv').onclick=doCopyTsv;
-  document.getElementById('cartDownloadCsv').onclick=doDownloadCsv;
   document.getElementById('cartEmailOrder').onclick=doEmailOrder;
   document.getElementById('cartSmsOrder').onclick=doSmsOrder;
   document.getElementById('cartGenerateText').onclick=doGenerateText;
-  document.getElementById('cartCopyOrderPaste').onclick=doCopyOrderPaste;
   document.getElementById('cartCopyPasteMain').onclick=doCopyOrderPaste;
-  document.getElementById('cartCopyQuotePaste').onclick=doCopyQuotePaste;
 }
 // ---- cart (购物车核对) ----
 function cartTotals(rows){
@@ -926,7 +888,7 @@ function updateCartSummary(){
   const pc=document.getElementById('cartPasteCheck');
   if(pc){ const rows=orderRows(); pc.innerHTML = rows.length ? '<pre>'+esc(pasteCheckText(rows))+'</pre><button type="button" class="btn-soft" id="copyPasteCheck">复制核对清单</button>' : (isPublicMode()?'购物车为空，选产品后这里显示行数、总箱数和 SKU×数量清单。':'购物车为空，选产品后这里显示行数、总箱数、预估金额和 SKU×数量清单。'); const b=document.getElementById('copyPasteCheck'); if(b) b.onclick=async()=>{ try{ await navigator.clipboard.writeText(pasteCheckText(orderRows())); alert('已复制核对清单'); }catch(e){ alert(pasteCheckText(orderRows())); } }; }
   const dis = !t.kinds;
-  ['cartExportBtn','cartCopyPasteMain','cartCopyTsv','cartDownloadCsv','cartEmailOrder','cartSmsOrder','cartGenerateText','cartCopyOrderPaste','cartCopyQuotePaste'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=dis; });
+  ['cartExportBtn','cartCopyPasteMain','cartEmailOrder','cartSmsOrder','cartGenerateText'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=dis; });
 }
 function renderCartCustomer(){
   const el=document.getElementById('cartCustomer'); if(!el) return;
