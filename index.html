@@ -64,7 +64,11 @@ body.guest .list{padding-bottom:24px;}
 body.guest header h1{margin:0;}
 
 
-.cats{display:flex;flex-wrap:wrap;gap:8px;padding:10px 2px 2px;max-width:1180px;margin:0 auto}
+.cats-wrap{display:flex;align-items:center;gap:6px;max-width:1180px;margin:0 auto;padding-top:8px}
+.cats{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:8px;padding:2px;flex:1;min-width:0;scroll-behavior:smooth}
+.cats::-webkit-scrollbar{display:none}
+.cat-nav{flex:0 0 auto;width:44px;height:44px;border:2px solid rgba(255,255,255,.65);border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:28px;font-weight:900;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0 0 3px}
+.cat-nav:disabled{opacity:.3;cursor:default}
 .chip{flex:0 0 auto;border:2px solid rgba(255,255,255,.55);background:transparent;color:#fff;border-radius:999px;padding:8px 13px;font-size:15px;font-weight:700;cursor:pointer;min-height:40px}
 .chip.active{background:var(--gold);border-color:var(--gold);color:#222}
 .orderbar{max-width:1180px;margin:10px auto 0;padding:0 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -85,7 +89,7 @@ body.guest header h1{margin:0;}
 .bar{flex-wrap:wrap}.bar .export{background:var(--gold);color:#222}
 #exportPreview{width:100%;min-height:150px;font-size:14px}
 @media (max-width:639px){.panel{margin-left:8px;margin-right:8px}.panel .grid{grid-template-columns:1fr}.qty{gap:2px}.qty button{width:26px;height:34px;font-size:18px}.qty input{width:38px;height:34px;font-size:15px;padding:1px}.qty span{display:none}.bar{gap:6px;padding-left:8px;padding-right:8px}.bar button{padding:11px 10px;font-size:14px}.bar span{min-width:0;font-size:13px}}
-body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty,body.guest #cart{display:none!important}
+body.guest .cats-wrap,body.guest .orderbar,body.guest .panel,body.guest .qty,body.guest #cart{display:none!important}
 .bar .cart{background:var(--brand);color:#fff}
 .bar .new-order{background:#fff;color:var(--brand);border:2px solid var(--brand)!important}
 .custrow button.current{background:var(--brand);color:#fff;opacity:1}
@@ -197,7 +201,7 @@ header h1{display:none;}
     <button type="submit">搜索</button>
     <button type="button" id="scanBtn">扫码</button>
   </form>
-  <nav class="cats" id="cats" aria-label="产品分类"></nav>
+  <div class="cats-wrap"><button type="button" class="cat-nav" id="catPrev" aria-label="分类向左">‹</button><nav class="cats" id="cats" aria-label="产品分类"></nav><button type="button" class="cat-nav" id="catNext" aria-label="分类向右">›</button></div>
 </header>
 <div class="meta">
   <span id="meta">准备搜索</span>
@@ -694,8 +698,17 @@ function buildCategories(){
       activeCategory=code; $q.value=code; render(code);
     }
     nav.querySelectorAll('.chip').forEach(ch=>ch.classList.toggle('active', (ch.getAttribute('data-cat')||'')===activeCategory));
+    const active=nav.querySelector('.chip.active');
+    if(active) nav.scrollTo({left:Math.max(0,active.offsetLeft-nav.clientWidth/2+active.offsetWidth/2),behavior:'smooth'});
     document.getElementById('list').scrollIntoView({behavior:'smooth', block:'start'});
   });
+  const prev=document.getElementById('catPrev'), next=document.getElementById('catNext');
+  const updateCatNav=()=>{ const max=nav.scrollWidth-nav.clientWidth; if(prev) prev.disabled=nav.scrollLeft<=2; if(next) next.disabled=nav.scrollLeft>=max-2; };
+  if(prev) prev.addEventListener('click',()=>nav.scrollBy({left:-Math.max(240,nav.clientWidth*0.8),behavior:'smooth'}));
+  if(next) next.addEventListener('click',()=>nav.scrollBy({left:Math.max(240,nav.clientWidth*0.8),behavior:'smooth'}));
+  nav.addEventListener('scroll',updateCatNav,{passive:true});
+  window.addEventListener('resize',updateCatNav);
+  requestAnimationFrame(updateCatNav); setTimeout(updateCatNav,300);
 }
 // ---- customers ----
 function customerLabel(c){ const name=String(c.name||'').trim(); return name ? ((c.no?c.no+' · ':'') + name) : String(c.no||'（未填号码）'); }
