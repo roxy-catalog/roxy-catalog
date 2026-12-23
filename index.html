@@ -138,10 +138,14 @@ body.guest .cats-wrap,body.guest .orderbar,body.guest .panel,body.guest .qty,bod
 .cart-actions button{flex:1;min-width:140px;border:0;border-radius:12px;padding:12px;font-size:17px;font-weight:800;cursor:pointer;min-height:50px}
 .cart-actions button:disabled{opacity:.45;cursor:not-allowed}
 #cartExportActions{display:none;margin-top:8px}
-#cartExportActions.open{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+#cartExportActions.open{display:block}
+#cartCopyPasteMain{width:100%;min-height:60px;font-size:19px;border-radius:14px}
+.more-export{margin-top:8px}
+.more-export summary{cursor:pointer;font-size:16px;font-weight:800;padding:12px 4px;min-height:24px;color:var(--brand)}
+.more-export .more-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
 #cartExportActions button{min-width:0;padding:10px 8px;font-size:16px;min-height:48px}
 body.cart-open{overflow:hidden}
-@media (max-width:639px){.cart-row img{width:60px;height:60px}.cart-name{font-size:15px}.cart-ctrl .qty button{width:38px}.cart-ctrl .qty input{width:50px}.cart-foot{padding-left:12px;padding-right:12px}.cart-actions button{min-width:100px;font-size:16px}#cartExportActions.open{grid-template-columns:1fr 1fr}}
+@media (max-width:639px){.cart-row img{width:60px;height:60px}.cart-name{font-size:15px}.cart-ctrl .qty button{width:38px}.cart-ctrl .qty input{width:50px}.cart-foot{padding-left:12px;padding-right:12px}.cart-actions button{min-width:100px;font-size:16px}.more-export .more-grid{grid-template-columns:1fr 1fr}}
 
 #scanBtn{white-space:nowrap}
 #scanOverlay{position:fixed;inset:0;z-index:50;background:#111;color:#fff;display:none;flex-direction:column}
@@ -284,6 +288,8 @@ header h1{display:none;}
         <button type="button" class="btn-main" id="cartExportBtn">没问题，导出订单</button>
       </div>
       <div class="cart-actions" id="cartExportActions">
+        <button type="button" class="btn-main" id="cartCopyPasteMain">复制粘贴文本（粘进 BC 订单）</button>
+        <details class="more-export"><summary>更多方式</summary><div class="more-grid">
         <button type="button" class="btn-main" id="cartCopyTsv">复制 TSV</button>
         <button type="button" class="btn-soft" id="cartDownloadCsv">下载 CSV</button>
         <button type="button" class="btn-soft" id="cartEmailOrder">发邮件</button>
@@ -291,6 +297,7 @@ header h1{display:none;}
         <button type="button" class="btn-main" id="cartGenerateText">生成文本</button>
         <button type="button" class="btn-main" id="cartCopyOrderPaste">复制 Order 粘贴版</button>
         <button type="button" class="btn-main" id="cartCopyQuotePaste">复制 Quote 粘贴版</button>
+        </div></details>
       </div>
       <details class="paste-check"><summary>粘贴核对清单（点开看）</summary><div id="cartPasteCheck"></div></details>
       <p style="font-size:13px;color:#555;line-height:1.45;margin:6px 0 0">粘贴版在 BC 产品行第一格（Type）Ctrl+V，单位按每行所选（Quote 已实测，Order 尚未实测）；「生成文本」可存手机备忘录。</p>
@@ -810,7 +817,7 @@ async function doCopyTsv(){
 async function doCopyOrderPaste(){
   const v=validateExport(); if(!v) return;
   const text=orderPasteText(v.rows); showExportPreview(text);
-  try{ await navigator.clipboard.writeText(text); alert('已复制 Order 粘贴版（带每行所选单位，Order 尚未实测），在 BC Sales Order 产品行第一格（Type）粘贴；粘完对照下方核对清单的行数/数量/单位'+(isPublicMode()?'':'/预估金额')+'与 BC 行数'+(isPublicMode()?'':'/总价')); }
+  try{ await navigator.clipboard.writeText(text); alert('已复制粘贴文本，去 BC 订单产品行第一格（Type）按 Ctrl+V 粘贴；粘完对照下方核对清单的行数/数量/单位'+(isPublicMode()?'':'/预估金额')+'与 BC 行数'+(isPublicMode()?'':'/总价')); }
   catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 Order 粘贴版'); }
 }
 async function doCopyQuotePaste(){
@@ -903,6 +910,7 @@ function initExport(){
   document.getElementById('cartSmsOrder').onclick=doSmsOrder;
   document.getElementById('cartGenerateText').onclick=doGenerateText;
   document.getElementById('cartCopyOrderPaste').onclick=doCopyOrderPaste;
+  document.getElementById('cartCopyPasteMain').onclick=doCopyOrderPaste;
   document.getElementById('cartCopyQuotePaste').onclick=doCopyQuotePaste;
 }
 // ---- cart (购物车核对) ----
@@ -918,7 +926,7 @@ function updateCartSummary(){
   const pc=document.getElementById('cartPasteCheck');
   if(pc){ const rows=orderRows(); pc.innerHTML = rows.length ? '<pre>'+esc(pasteCheckText(rows))+'</pre><button type="button" class="btn-soft" id="copyPasteCheck">复制核对清单</button>' : (isPublicMode()?'购物车为空，选产品后这里显示行数、总箱数和 SKU×数量清单。':'购物车为空，选产品后这里显示行数、总箱数、预估金额和 SKU×数量清单。'); const b=document.getElementById('copyPasteCheck'); if(b) b.onclick=async()=>{ try{ await navigator.clipboard.writeText(pasteCheckText(orderRows())); alert('已复制核对清单'); }catch(e){ alert(pasteCheckText(orderRows())); } }; }
   const dis = !t.kinds;
-  ['cartExportBtn','cartCopyTsv','cartDownloadCsv','cartEmailOrder','cartSmsOrder','cartGenerateText','cartCopyOrderPaste','cartCopyQuotePaste'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=dis; });
+  ['cartExportBtn','cartCopyPasteMain','cartCopyTsv','cartDownloadCsv','cartEmailOrder','cartSmsOrder','cartGenerateText','cartCopyOrderPaste','cartCopyQuotePaste'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=dis; });
 }
 function renderCartCustomer(){
   const el=document.getElementById('cartCustomer'); if(!el) return;
