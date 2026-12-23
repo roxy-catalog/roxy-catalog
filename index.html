@@ -107,6 +107,13 @@ body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty,body.gue
 .cart-name-zh{font-size:15px;font-weight:700;color:#333;line-height:1.35;margin-top:2px}
 .cart-meta{font-size:14px;color:#555;margin-top:4px;line-height:1.5}
 .cart-price{font-size:16px;font-weight:800;color:var(--brand);margin-top:4px}
+.unit-warn{font-size:13px;font-weight:700;color:#8a4b08;background:#fff3d6;border-radius:8px;padding:6px 8px;margin-top:6px;line-height:1.45;text-align:left}
+.stock{font-size:13px;font-weight:700;color:#33523f;background:#eef6ee;border-radius:8px;padding:6px 8px;margin-top:6px;line-height:1.45;text-align:left}
+.stock.warn{color:#7a4a00;background:#ffe9a8;border:1px solid #e0a800}
+.paste-check{background:#fff;border:1px dashed #c5c9a8;border-radius:12px;padding:10px 12px;margin-top:8px;font-size:14px;line-height:1.55;text-align:left}
+.paste-check h3{margin:0 0 6px;font-size:16px}
+.paste-check pre{white-space:pre-wrap;word-break:break-word;margin:6px 0;font-family:inherit;font-size:14px}
+.paste-check button{border:0;border-radius:10px;padding:11px 14px;font-size:15px;font-weight:800;cursor:pointer;min-height:44px}
 .cart-ctrl{display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex:0 0 auto}
 .cart-ctrl .qty{margin-top:0}
 .cart-ctrl .qty button{width:42px;height:44px;font-size:22px}
@@ -212,7 +219,7 @@ body.guest #scanOverlay{display:none!important}
     <button type="button" class="btn-main" id="copyOrderPaste">复制 Order 粘贴版</button>
     <button type="button" class="btn-main" id="copyQuotePaste">复制 Quote 粘贴版</button>
   </div>
-  <p style="font-size:14px;color:#555;line-height:1.5">导出只含四字段：Account Number、Item Number、Product Name、Quantity。TSV 可粘贴到 Excel。「生成文本」生成订单纯文本，手机上可通过分享菜单存到备忘录，不支持分享时下载 .txt 并复制到剪贴板。「复制 Order 粘贴版」与「复制 Quote 粘贴版」格式一致、可互换：BC Sales Order 与 Sales Quote 产品行列序相同（Type/空/No./空/Quantity），在对应单据产品行第一格（Type）粘贴。</p>
+  <p style="font-size:14px;color:#555;line-height:1.5">导出只含四字段：Account Number、Item Number、Product Name、Quantity。TSV 可粘贴到 Excel。「生成文本」生成订单纯文本，手机上可通过分享菜单存到备忘录，不支持分享时下载 .txt 并复制到剪贴板。「复制 Order 粘贴版」与「复制 Quote 粘贴版」格式一致、可互换（Type/空/No./空/Quantity/CS），在对应单据产品行第一格（Type）粘贴。新版带 CS 单位列，待实测；若粘贴异常告诉我回退 5 列。</p>
   <textarea id="exportPreview" readonly placeholder="点上面任意导出按钮后，这里显示预览"></textarea>
 </section>
 <div class="list" id="list"></div>
@@ -251,7 +258,8 @@ body.guest #scanOverlay{display:none!important}
         <button type="button" class="btn-main" id="cartCopyOrderPaste">复制 Order 粘贴版</button>
         <button type="button" class="btn-main" id="cartCopyQuotePaste">复制 Quote 粘贴版</button>
       </div>
-      <p style="font-size:13px;color:#555;line-height:1.5;margin:6px 0 0">「生成文本」可通过分享菜单存到手机备忘录。Order 与 Quote 产品行列序相同，两版粘贴格式一致、可互换，在对应单据产品行第一格（Type）粘贴。</p>
+      <div class="paste-check" id="cartPasteCheck"></div>
+      <p style="font-size:13px;color:#555;line-height:1.5;margin:6px 0 0">「生成文本」可通过分享菜单存到手机备忘录。Order 与 Quote 两版粘贴格式一致、可互换，在对应单据产品行第一格（Type）粘贴。新版带 CS 单位列，待实测；若粘贴异常告诉我回退 5 列。</p>
     </div>
   </div>
 </div>
@@ -529,6 +537,27 @@ function quoteHTML(sku){
     ${hint}
   </div>`;
 }
+function noteMeta(sku){
+  const t=notes[sku]||'';
+  const base=t.match(/Base Unit(?: of Measure)?\s*=\s*([A-Za-z]{1,4})/);
+  const inv=t.match(/Quantity on Hand:\s*(-?[\d,.]+)\s*([A-Za-z]{1,4})/);
+  const av=t.match(/Qty\. Avail\. to Take:\s*(-?[\d,.]+)\s*([A-Za-z]{1,4})/);
+  return {baseUnit:base?base[1].toUpperCase():'', onHand:inv?parseFloat(inv[1].replace(/,/g,'')):null, onHandUnit:inv?inv[2].toUpperCase():'', avail:av?parseFloat(av[1].replace(/,/g,'')):null, availUnit:av?av[2].toUpperCase():''};
+}
+function unitWarnHTML(sku){
+  const m=noteMeta(sku);
+  if(!m.baseUnit || m.baseUnit==='CS') return '';
+  return `<div class="unit-warn">⚠ BC Base Unit=${esc(m.baseUnit)}，非 CS；新版粘贴带 CS 单位列（待实测），粘完请核对单位列。</div>`;
+}
+function stockHTML(sku, qty){
+  const m=noteMeta(sku);
+  if(m.onHand==null && m.avail==null) return '';
+  const warn=(m.onHand!=null && (m.onHand<=0 || (qty && m.onHand<qty)));
+  const parts=[];
+  if(m.onHand!=null) parts.push('库存 '+m.onHand+' '+esc(m.onHandUnit||m.baseUnit));
+  if(m.avail!=null) parts.push('可取 '+m.avail+' '+esc(m.availUnit||m.baseUnit));
+  return `<div class="stock${warn?' warn':''}">${warn?'⚠ ':''}${parts.join(' · ')}（BC 2026-12-22 库存，Base UOM；购物车按箱，口径不同仅提醒，不拦截）</div>`;
+}
 function card(p, detail, idx){
   const title = p.name || p.name_en || '';
   const checked = selected.has(p.sku) ? 'checked' : '';
@@ -544,6 +573,7 @@ function card(p, detail, idx){
     <div class="pack">${esc(p.pack||'')}</div>
     ${detail && bc?`<img class="bc" src="${esc(bc)}" alt="barcode" referrerpolicy="no-referrer">`:''}
     ${qtyHTML(p.sku)}
+    ${detail?stockHTML(p.sku, qtyOf(p.sku)):''}
     ${detail?`<textarea class="note" data-sku="${esc(p.sku)}" placeholder="仅自己可见的备注" rows="2">${esc(notes[p.sku]||'')}</textarea>
     ${quoteHTML(p.sku)}`:''}
   </article>`;
@@ -667,13 +697,21 @@ function toCSV(table){ return table.map(r=>r.map(v=>'"'+String(v==null?'':v).rep
 function orderText(cur, rows){
   return toTSV(orderTable(cur, rows));
 }
-// BC Sales Order 产品行粘贴版（无表头，5 列）：Type | More Options(空) | No. | Description(空) | Quantity。与 Quote 列序相同、格式一致可互换；BC 粘贴映射比可见列少一列（Quote 已实测），故不留 Variant Code 空列。
+// BC Sales Order 产品行粘贴版（无表头，6 列）：Type | More Options(空) | No. | Description(空) | Quantity | CS。
+// 第 6 列 CS 意图落入 Unit of Measure Code 强制整箱单位，待真实 Ctrl+V 实测，未验证；异常回退已实测 5 列版。
 function orderPasteText(rows){
-  return rows.map(({p,qty})=>['Item','',p.sku,'',qty].join('\t')).join('\n');
+  return rows.map(({p,qty})=>['Item','',p.sku,'',qty,'CS'].join('\t')).join('\n');
 }
-// BC Quote 产品行粘贴版（无表头，5 列）：Type | More Options(空) | No. | Description(空) | Quantity。实测 BC 粘贴映射比可见列少一列，6 列版数量会错位进 Unit of Measure Code，故去掉 Variant Code 空列。
+// BC Quote 产品行粘贴版（无表头，6 列）：同 Order 版。第 6 列 CS 意图强制 Unit of Measure Code=CS，待实测，未验证；异常回退已实测 5 列版。
 function quotePasteText(rows){
-  return rows.map(({p,qty})=>['Item','',p.sku,'',qty].join('\t')).join('\n');
+  return rows.map(({p,qty})=>['Item','',p.sku,'',qty,'CS'].join('\t')).join('\n');
+}
+function pasteCheckText(rows){
+  const t=cartTotals(rows);
+  const lines=['粘贴核对清单','行数：'+t.kinds+' 行','总箱数：'+t.boxes+' 箱','预估金额：$'+money(t.total)+(t.noPrice?'（其中 '+t.noPrice+' 行未填单价，未计入）':'')];
+  rows.forEach(({p,qty})=>lines.push(p.sku+' × '+qty));
+  lines.push('粘完对照 BC：行数、每行数量、单位列应为 CS、总价。');
+  return lines.join('\n');
 }
 function showExportPreview(text){ const ta=document.getElementById('exportPreview'); ta.value=text; document.getElementById('exportPanel').style.display='block'; }
 async function doCopyTsv(){
@@ -685,13 +723,13 @@ async function doCopyTsv(){
 async function doCopyOrderPaste(){
   const v=validateExport(); if(!v) return;
   const text=orderPasteText(v.rows); showExportPreview(text);
-  try{ await navigator.clipboard.writeText(text); alert('已复制 Order 粘贴版，在 BC Sales Order 产品行第一格（Type）粘贴'); }
+  try{ await navigator.clipboard.writeText(text); alert('已复制 Order 粘贴版（新版带 CS 单位列，待实测），在 BC Sales Order 产品行第一格（Type）粘贴；粘完对照下方核对清单的行数/总箱数/预估金额与 BC 行数/总价，异常告诉我回退 5 列'); }
   catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 Order 粘贴版'); }
 }
 async function doCopyQuotePaste(){
   const v=validateExport(); if(!v) return;
   const text=quotePasteText(v.rows); showExportPreview(text);
-  try{ await navigator.clipboard.writeText(text); alert('已复制 Quote 粘贴版，在 BC Quote 产品行第一格（Type）粘贴'); }
+  try{ await navigator.clipboard.writeText(text); alert('已复制 Quote 粘贴版（新版带 CS 单位列，待实测），在 BC Quote 产品行第一格（Type）粘贴；粘完对照下方核对清单的行数/总箱数/预估金额与 BC 行数/总价，异常告诉我回退 5 列'); }
   catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 Quote 粘贴版'); }
 }
 function localDateText(d){
@@ -790,6 +828,8 @@ function updateCartSummary(){
   const el=document.getElementById('cartSummary'); if(!el) return;
   const t=cartTotals(orderRows());
   el.innerHTML = '共 ' + t.kinds + ' 种 · ' + t.boxes + ' 箱 · 总金额 $' + money(t.total) + (t.noPrice ? '<small>其中 ' + t.noPrice + ' 行未填单价，未计入总金额</small>' : '');
+  const pc=document.getElementById('cartPasteCheck');
+  if(pc){ const rows=orderRows(); pc.innerHTML = rows.length ? '<h3>粘贴核对</h3><pre>'+esc(pasteCheckText(rows))+'</pre><button type="button" class="btn-soft" id="copyPasteCheck">复制核对清单</button>' : '<h3>粘贴核对</h3>购物车为空，选产品后这里显示行数、总箱数、预估金额和 SKU×数量清单。'; const b=document.getElementById('copyPasteCheck'); if(b) b.onclick=async()=>{ try{ await navigator.clipboard.writeText(pasteCheckText(orderRows())); alert('已复制核对清单'); }catch(e){ alert(pasteCheckText(orderRows())); } }; }
   const dis = !t.kinds;
   ['cartExportBtn','cartCopyTsv','cartDownloadCsv','cartEmailOrder','cartSmsOrder','cartGenerateText','cartCopyOrderPaste','cartCopyQuotePaste'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=dis; });
 }
@@ -822,6 +862,7 @@ function renderCart(){
           ${p.name_zh?`<div class="cart-name-zh">${esc(p.name_zh)}</div>`:''}
           <div class="cart-meta">SKU ${esc(p.sku)}${p.pack?' · '+esc(p.pack):''}</div>
           <div class="cart-price">单价 ${price?'$'+esc(price):'—'} · 行金额 <span class="cart-amount">${amount}</span></div>
+          ${unitWarnHTML(p.sku)}${stockHTML(p.sku, qty)}
         </div>
         <div class="cart-ctrl">${qtyHTML(p.sku)}<button type="button" class="cart-del" data-del="${esc(p.sku)}">删除</button></div>
       </div>`;
