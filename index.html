@@ -173,6 +173,19 @@ html.mode-public .price-only{display:none!important;}
 #modeBanner{font-size:16px;font-weight:800;letter-spacing:.02em;}
 #modeToggle{border:0;border-radius:10px;background:#fff;color:#222;font-weight:800;font-size:15px;padding:11px 16px;min-height:44px;cursor:pointer;white-space:nowrap;}
 body.guest .modebar{display:none!important;}
+@media (max-width:640px){
+header{padding:8px 10px 8px;padding-top:max(8px,env(safe-area-inset-top));}
+header h1{display:none;}
+.modebar{margin-bottom:7px;padding:5px 7px;border-radius:10px;}
+#modeBanner{font-size:15px;}
+#modeToggle{padding:8px 12px;min-height:40px;font-size:14px;}
+.search{gap:6px;}
+.search input{padding:9px 10px;min-width:0;}
+.search button{padding:9px 11px;min-height:42px;}
+.cats{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:7px;padding:8px 2px 2px;}
+.cats::-webkit-scrollbar{display:none;}
+.chip{min-height:40px;padding:7px 12px;font-size:14px;white-space:nowrap;}
+}
 </style>
 </head>
 <body>
