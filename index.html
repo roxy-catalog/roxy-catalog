@@ -93,11 +93,11 @@ body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty,body.gue
 #cart{position:fixed;inset:0;z-index:40}
 #cart[hidden]{display:none}
 .cart-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.62)}
-.cart-panel{position:relative;max-width:760px;height:100dvh;margin:0 auto;background:#f7f7f2;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.35)}
-.cart-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;padding-top:max(14px,env(safe-area-inset-top));background:var(--brand);color:#fff}
+.cart-panel{position:relative;max-width:760px;height:100dvh;max-height:100dvh;margin:0 auto;background:#f7f7f2;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.35)}
+.cart-head{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;padding-top:max(14px,env(safe-area-inset-top));background:var(--brand);color:#fff}
 .cart-head h2{margin:0;font-size:21px}
 .cart-close{width:44px;height:44px;border:0;border-radius:50%;background:#fff;color:#222;font-size:26px;line-height:1;cursor:pointer;flex:0 0 auto}
-.cart-body{overflow:auto;padding:14px 14px 20px;flex:1;-webkit-overflow-scrolling:touch}
+.cart-body{overflow-y:auto;overflow-x:hidden;padding:12px 14px 16px;flex:1 1 auto;min-height:0;-webkit-overflow-scrolling:touch}
 .cart-cust{background:#fff;border-radius:14px;padding:14px;font-size:16px;line-height:1.55;margin-bottom:12px}
 .cart-cust .warn{color:#8a4b08;font-weight:800}
 .cart-cust button{margin-top:8px}
@@ -111,7 +111,9 @@ body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty,body.gue
 .unit-warn{font-size:13px;font-weight:700;color:#8a4b08;background:#fff3d6;border-radius:8px;padding:6px 8px;margin-top:6px;line-height:1.45;text-align:left}
 .stock{font-size:13px;font-weight:700;color:#33523f;background:#eef6ee;border-radius:8px;padding:6px 8px;margin-top:6px;line-height:1.45;text-align:left}
 .stock.warn{color:#7a4a00;background:#ffe9a8;border:1px solid #e0a800}
-.paste-check{background:#fff;border:1px dashed #c5c9a8;border-radius:12px;padding:10px 12px;margin-top:8px;font-size:14px;line-height:1.55;text-align:left}
+.paste-check{background:#fff;border:1px dashed #c5c9a8;border-radius:12px;padding:0 12px;margin-top:8px;font-size:14px;line-height:1.55;text-align:left}
+.paste-check summary{cursor:pointer;font-size:16px;font-weight:800;padding:12px 0;min-height:24px;list-style-position:outside}
+.paste-check[open]{max-height:32dvh;overflow-y:auto;padding-bottom:10px}
 .paste-check h3{margin:0 0 6px;font-size:16px}
 .paste-check pre{white-space:pre-wrap;word-break:break-word;margin:6px 0;font-family:inherit;font-size:14px}
 .paste-check button{border:0;border-radius:10px;padding:11px 14px;font-size:15px;font-weight:800;cursor:pointer;min-height:44px}
@@ -121,16 +123,17 @@ body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty,body.gue
 .cart-ctrl .qty input{width:58px;height:44px;font-size:18px}
 .cart-del{border:0;border-radius:10px;background:#fdecec;color:#a11;padding:10px 14px;font-size:15px;font-weight:800;cursor:pointer;min-height:42px}
 .cart-empty{background:#fff;border-radius:14px;padding:34px 18px;text-align:center;font-size:17px;color:#555;line-height:1.6}
-.cart-foot{border-top:1px solid #ddd;background:#fff;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
-.cart-summary{font-size:17px;font-weight:800;line-height:1.55;margin-bottom:10px}
+.cart-foot{flex:0 0 auto;border-top:1px solid #ddd;background:#fff;padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+.cart-summary{font-size:17px;font-weight:800;line-height:1.45;margin-bottom:8px}
 .cart-summary small{display:block;font-size:14px;color:#8a4b08;font-weight:700}
 .cart-actions{display:flex;gap:8px;flex-wrap:wrap}
-.cart-actions button{flex:1;min-width:140px;border:0;border-radius:12px;padding:14px 12px;font-size:17px;font-weight:800;cursor:pointer;min-height:52px}
+.cart-actions button{flex:1;min-width:140px;border:0;border-radius:12px;padding:12px;font-size:17px;font-weight:800;cursor:pointer;min-height:50px}
 .cart-actions button:disabled{opacity:.45;cursor:not-allowed}
 #cartExportActions{display:none;margin-top:8px}
-#cartExportActions.open{display:flex}
+#cartExportActions.open{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+#cartExportActions button{min-width:0;padding:10px 8px;font-size:16px;min-height:48px}
 body.cart-open{overflow:hidden}
-@media (max-width:639px){.cart-row img{width:60px;height:60px}.cart-name{font-size:15px}.cart-ctrl .qty button{width:38px}.cart-ctrl .qty input{width:50px}}
+@media (max-width:639px){.cart-row img{width:60px;height:60px}.cart-name{font-size:15px}.cart-ctrl .qty button{width:38px}.cart-ctrl .qty input{width:50px}.cart-foot{padding-left:12px;padding-right:12px}.cart-actions button{min-width:100px;font-size:16px}#cartExportActions.open{grid-template-columns:1fr 1fr}}
 
 #scanBtn{white-space:nowrap}
 #scanOverlay{position:fixed;inset:0;z-index:50;background:#111;color:#fff;display:none;flex-direction:column}
@@ -268,8 +271,8 @@ body.guest .modebar{display:none!important;}
         <button type="button" class="btn-main" id="cartCopyOrderPaste">复制 Order 粘贴版</button>
         <button type="button" class="btn-main" id="cartCopyQuotePaste">复制 Quote 粘贴版</button>
       </div>
-      <div class="paste-check" id="cartPasteCheck"></div>
-      <p style="font-size:13px;color:#555;line-height:1.5;margin:6px 0 0">「生成文本」可通过分享菜单存到手机备忘录。Order 与 Quote 两版粘贴格式一致、可互换，在对应单据产品行第一格（Type）粘贴。新版带 CS 单位列，待实测；若粘贴异常告诉我回退 5 列。</p>
+      <details class="paste-check"><summary>粘贴核对清单（点开看）</summary><div id="cartPasteCheck"></div></details>
+      <p style="font-size:13px;color:#555;line-height:1.45;margin:6px 0 0">粘贴版在 BC 产品行第一格（Type）Ctrl+V；「生成文本」可存手机备忘录。</p>
     </div>
   </div>
 </div>
@@ -865,7 +868,7 @@ function updateCartSummary(){
   const t=cartTotals(orderRows());
   el.innerHTML = '共 ' + t.kinds + ' 种 · ' + t.boxes + ' 箱<span class="price-only"> · 总金额 $' + money(t.total) + '</span>' + (t.noPrice ? '<small class="price-only">其中 ' + t.noPrice + ' 行未填单价，未计入总金额</small>' : '');
   const pc=document.getElementById('cartPasteCheck');
-  if(pc){ const rows=orderRows(); pc.innerHTML = rows.length ? '<h3>粘贴核对</h3><pre>'+esc(pasteCheckText(rows))+'</pre><button type="button" class="btn-soft" id="copyPasteCheck">复制核对清单</button>' : '<h3>粘贴核对</h3>'+(isPublicMode()?'购物车为空，选产品后这里显示行数、总箱数和 SKU×数量清单。':'购物车为空，选产品后这里显示行数、总箱数、预估金额和 SKU×数量清单。'); const b=document.getElementById('copyPasteCheck'); if(b) b.onclick=async()=>{ try{ await navigator.clipboard.writeText(pasteCheckText(orderRows())); alert('已复制核对清单'); }catch(e){ alert(pasteCheckText(orderRows())); } }; }
+  if(pc){ const rows=orderRows(); pc.innerHTML = rows.length ? '<pre>'+esc(pasteCheckText(rows))+'</pre><button type="button" class="btn-soft" id="copyPasteCheck">复制核对清单</button>' : (isPublicMode()?'购物车为空，选产品后这里显示行数、总箱数和 SKU×数量清单。':'购物车为空，选产品后这里显示行数、总箱数、预估金额和 SKU×数量清单。'); const b=document.getElementById('copyPasteCheck'); if(b) b.onclick=async()=>{ try{ await navigator.clipboard.writeText(pasteCheckText(orderRows())); alert('已复制核对清单'); }catch(e){ alert(pasteCheckText(orderRows())); } }; }
   const dis = !t.kinds;
   ['cartExportBtn','cartCopyTsv','cartDownloadCsv','cartEmailOrder','cartSmsOrder','cartGenerateText','cartCopyOrderPaste','cartCopyQuotePaste'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=dis; });
 }
