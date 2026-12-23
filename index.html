@@ -139,7 +139,8 @@ body.guest .cats-wrap,body.guest .orderbar,body.guest .panel,body.guest .qty,bod
 .cart-actions button:disabled{opacity:.45;cursor:not-allowed}
 #cartExportActions{display:none;margin-top:8px}
 #cartExportActions.open{display:block}
-#cartCopyPasteMain{width:100%;min-height:60px;font-size:19px;border-radius:14px}
+.export-main{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.export-main button{min-height:60px;font-size:18px;border-radius:14px;min-width:0}
 .more-export{margin-top:8px}
 .more-export summary{cursor:pointer;font-size:16px;font-weight:800;padding:12px 4px;min-height:24px;color:var(--brand)}
 .more-export .more-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
@@ -288,13 +289,12 @@ header h1{display:none;}
         <button type="button" class="btn-main" id="cartExportBtn">没问题，导出订单</button>
       </div>
       <div class="cart-actions" id="cartExportActions">
-        <button type="button" class="btn-main" id="cartCopyPasteMain">复制粘贴文本（粘进 BC 订单）</button>
+        <div class="export-main"><button type="button" class="btn-main" id="cartCopyPasteMain">复制粘贴文本</button><button type="button" class="btn-main" id="cartGenerateText">生成文本（订单格式）</button></div>
         <details class="more-export"><summary>更多方式</summary><div class="more-grid">
         <button type="button" class="btn-main" id="cartCopyTsv">复制 TSV</button>
         <button type="button" class="btn-soft" id="cartDownloadCsv">下载 CSV</button>
         <button type="button" class="btn-soft" id="cartEmailOrder">发邮件</button>
         <button type="button" class="btn-soft" id="cartSmsOrder">发短信</button>
-        <button type="button" class="btn-main" id="cartGenerateText">生成文本</button>
         <button type="button" class="btn-main" id="cartCopyOrderPaste">复制 Order 粘贴版</button>
         <button type="button" class="btn-main" id="cartCopyQuotePaste">复制 Quote 粘贴版</button>
         </div></details>
@@ -850,7 +850,7 @@ function plainOrderText(cur, rows, dateText){
 async function doGenerateText(){
   const v=validateExport(); if(!v) return;
   const dateText=localDateText();
-  const text=plainOrderText(v.cur,v.rows,dateText);
+  const text=orderPasteText(v.rows);
   const title='Roxy 订单 - '+(String(v.cur.name||'').trim()||v.cur.no)+' - '+dateText;
   showExportPreview(text);
   // iOS 备忘录没有网页直写接口：优先系统分享，分享菜单里可选备忘录。
@@ -868,9 +868,9 @@ async function doGenerateText(){
   setTimeout(()=>URL.revokeObjectURL(url),1000);
   try{
     await navigator.clipboard.writeText(text);
-    alert('已生成文本：已下载 .txt，并复制到剪贴板，可粘贴到备忘录');
+    alert('已生成订单格式文本：已下载 .txt 并复制到剪贴板，可直接粘进 BC 订单第一行 Type 格');
   }catch(e){
-    alert('已生成文本并下载 .txt，可打开文件复制到备忘录');
+    alert('已生成订单格式文本并下载 .txt，打开全选复制后可直接粘进 BC 订单');
   }
 }
 function doDownloadCsv(){
