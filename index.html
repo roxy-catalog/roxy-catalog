@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Roxy 产品查询</title>
+<script>try{document.documentElement.classList.add(localStorage.getItem('roxy_price_mode')==='public'?'mode-public':'mode-private');}catch(e){document.documentElement.classList.add('mode-private');}</script>
 <style>
 :root { --bg:#eef2d8; --card:#fff; --ink:#1a1a1a; --muted:#666; --brand:#1f4e3d; --gold:#f2c14e; }
 *{box-sizing:border-box}
@@ -157,11 +158,20 @@ body.guest #scanOverlay{display:none!important}
 .scan-manual{display:flex;gap:8px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#111}
 .scan-manual input{flex:1;border:0;border-radius:10px;padding:14px 12px;font-size:17px;min-width:0}
 .scan-manual button{border:0;border-radius:10px;padding:14px 18px;font-size:16px;font-weight:800;background:var(--gold);color:#222;min-height:52px}
+/* 公共/隐私模式：公共只隐藏价格，其他功能不变 */
+html.mode-public header{background:#1e7a3c;}
+html.mode-private header{background:#7a1f2b;}
+html.mode-public .price-only{display:none!important;}
+.modebar{display:flex;align-items:center;justify-content:space-between;gap:10px;max-width:1180px;margin:0 auto 10px;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.65);border-radius:12px;padding:8px 10px;}
+#modeBanner{font-size:16px;font-weight:800;letter-spacing:.02em;}
+#modeToggle{border:0;border-radius:10px;background:#fff;color:#222;font-weight:800;font-size:15px;padding:11px 16px;min-height:44px;cursor:pointer;white-space:nowrap;}
+body.guest .modebar{display:none!important;}
 </style>
 </head>
 <body>
 <header>
   <h1>Roxy Trading 产品查询</h1>
+  <div class="modebar"><span id="modeBanner">隐私模式 · 价格可见</span><button type="button" id="modeToggle" aria-pressed="false">切到公共模式</button></div>
   <form class="search" id="f">
     <input id="q" type="search" placeholder="SKU / 粉面 / 芒果 / fishball" autofocus>
     <button type="submit">搜索</button>
@@ -530,7 +540,7 @@ function quoteHTML(sku){
   }else if(q.promo && !parsed){
     hint = `<div class="hint warn">活动请写成 10送1、30送3</div>`;
   }
-  return `<div class="quote" data-sku="${esc(sku)}">
+  return `<div class="quote price-only" data-sku="${esc(sku)}">
     <div class="row"><label>散买单价</label><input class="q-unit" inputmode="decimal" placeholder="例如 10.00" value="${esc(q.unit||'')}"></div>
     <div class="row"><label>活动件单价</label><input class="q-promo-unit" inputmode="decimal" placeholder="例如 9.50" value="${esc(q.promoUnit||'')}"></div>
     <div class="row"><label>活动</label><input class="q-promo" placeholder="例如 10送1 或 30送3" value="${esc(q.promo||'')}"></div>
@@ -574,7 +584,7 @@ function card(p, detail, idx){
     ${detail && bc?`<img class="bc" src="${esc(bc)}" alt="barcode" referrerpolicy="no-referrer">`:''}
     ${qtyHTML(p.sku)}
     ${detail?stockHTML(p.sku, qtyOf(p.sku)):''}
-    ${detail?`<textarea class="note" data-sku="${esc(p.sku)}" placeholder="仅自己可见的备注" rows="2">${esc(notes[p.sku]||'')}</textarea>
+    ${detail?`<textarea class="note price-only" data-sku="${esc(p.sku)}" placeholder="仅自己可见的备注" rows="2">${esc(notes[p.sku]||'')}</textarea>
     ${quoteHTML(p.sku)}`:''}
   </article>`;
 }
@@ -603,6 +613,31 @@ function sharePayload(){
 }
 
 
+// ---- 公共/隐私模式（公共只隐藏价格，其他功能不变；默认隐私）----
+let priceMode = 'private';
+try{ priceMode = localStorage.getItem('roxy_price_mode')==='public' ? 'public' : 'private'; }catch(e){}
+function isPublicMode(){ return priceMode==='public'; }
+function applyPriceMode(){
+  document.documentElement.classList.toggle('mode-public', isPublicMode());
+  document.documentElement.classList.toggle('mode-private', !isPublicMode());
+  const banner=document.getElementById('modeBanner');
+  const btn=document.getElementById('modeToggle');
+  if(banner) banner.textContent = isPublicMode() ? '公共模式 · 价格已隐藏' : '隐私模式 · 价格可见';
+  if(btn){ btn.textContent = isPublicMode() ? '切到隐私模式' : '切到公共模式'; btn.setAttribute('aria-pressed', isPublicMode()?'true':'false'); }
+}
+function initPriceMode(){
+  applyPriceMode();
+  const btn=document.getElementById('modeToggle');
+  if(btn) btn.onclick=()=>{
+    priceMode = isPublicMode() ? 'private' : 'public';
+    try{ localStorage.setItem('roxy_price_mode', priceMode); }catch(e){}
+    applyPriceMode();
+    // 核对清单/总金额是按模式生成的文本，切换后立即重刷，避免公共模式残留金额
+    if(typeof updateCartSummary==='function') updateCartSummary();
+    const cart=document.getElementById('cart');
+    if(cart && !cart.hidden && typeof renderCart==='function') renderCart();
+  };
+}
 // ---- categories ----
 let activeCategory = '';
 function buildCategories(){
@@ -708,9 +743,10 @@ function quotePasteText(rows){
 }
 function pasteCheckText(rows){
   const t=cartTotals(rows);
-  const lines=['粘贴核对清单','行数：'+t.kinds+' 行','总箱数：'+t.boxes+' 箱','预估金额：$'+money(t.total)+(t.noPrice?'（其中 '+t.noPrice+' 行未填单价，未计入）':'')];
+  const lines=['粘贴核对清单','行数：'+t.kinds+' 行','总箱数：'+t.boxes+' 箱'];
+  if(!isPublicMode()) lines.push('预估金额：$'+money(t.total)+(t.noPrice?'（其中 '+t.noPrice+' 行未填单价，未计入）':''));
   rows.forEach(({p,qty})=>lines.push(p.sku+' × '+qty));
-  lines.push('粘完对照 BC：行数、每行数量、单位列应为 CS、总价。');
+  lines.push(isPublicMode()?'粘完对照 BC：行数、每行数量、单位列应为 CS。':'粘完对照 BC：行数、每行数量、单位列应为 CS、总价。');
   return lines.join('\n');
 }
 function showExportPreview(text){ const ta=document.getElementById('exportPreview'); ta.value=text; document.getElementById('exportPanel').style.display='block'; }
@@ -723,13 +759,13 @@ async function doCopyTsv(){
 async function doCopyOrderPaste(){
   const v=validateExport(); if(!v) return;
   const text=orderPasteText(v.rows); showExportPreview(text);
-  try{ await navigator.clipboard.writeText(text); alert('已复制 Order 粘贴版（新版带 CS 单位列，待实测），在 BC Sales Order 产品行第一格（Type）粘贴；粘完对照下方核对清单的行数/总箱数/预估金额与 BC 行数/总价，异常告诉我回退 5 列'); }
+  try{ await navigator.clipboard.writeText(text); alert('已复制 Order 粘贴版（新版带 CS 单位列，待实测），在 BC Sales Order 产品行第一格（Type）粘贴；粘完对照下方核对清单的行数/总箱数'+(isPublicMode()?'':'/预估金额')+'与 BC 行数'+(isPublicMode()?'':'/总价')+'，异常告诉我回退 5 列'); }
   catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 Order 粘贴版'); }
 }
 async function doCopyQuotePaste(){
   const v=validateExport(); if(!v) return;
   const text=quotePasteText(v.rows); showExportPreview(text);
-  try{ await navigator.clipboard.writeText(text); alert('已复制 Quote 粘贴版（新版带 CS 单位列，待实测），在 BC Quote 产品行第一格（Type）粘贴；粘完对照下方核对清单的行数/总箱数/预估金额与 BC 行数/总价，异常告诉我回退 5 列'); }
+  try{ await navigator.clipboard.writeText(text); alert('已复制 Quote 粘贴版（新版带 CS 单位列，待实测），在 BC Quote 产品行第一格（Type）粘贴；粘完对照下方核对清单的行数/总箱数'+(isPublicMode()?'':'/预估金额')+'与 BC 行数'+(isPublicMode()?'':'/总价')+'，异常告诉我回退 5 列'); }
   catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制 Quote 粘贴版'); }
 }
 function localDateText(d){
@@ -827,9 +863,9 @@ function cartTotals(rows){
 function updateCartSummary(){
   const el=document.getElementById('cartSummary'); if(!el) return;
   const t=cartTotals(orderRows());
-  el.innerHTML = '共 ' + t.kinds + ' 种 · ' + t.boxes + ' 箱 · 总金额 $' + money(t.total) + (t.noPrice ? '<small>其中 ' + t.noPrice + ' 行未填单价，未计入总金额</small>' : '');
+  el.innerHTML = '共 ' + t.kinds + ' 种 · ' + t.boxes + ' 箱<span class="price-only"> · 总金额 $' + money(t.total) + '</span>' + (t.noPrice ? '<small class="price-only">其中 ' + t.noPrice + ' 行未填单价，未计入总金额</small>' : '');
   const pc=document.getElementById('cartPasteCheck');
-  if(pc){ const rows=orderRows(); pc.innerHTML = rows.length ? '<h3>粘贴核对</h3><pre>'+esc(pasteCheckText(rows))+'</pre><button type="button" class="btn-soft" id="copyPasteCheck">复制核对清单</button>' : '<h3>粘贴核对</h3>购物车为空，选产品后这里显示行数、总箱数、预估金额和 SKU×数量清单。'; const b=document.getElementById('copyPasteCheck'); if(b) b.onclick=async()=>{ try{ await navigator.clipboard.writeText(pasteCheckText(orderRows())); alert('已复制核对清单'); }catch(e){ alert(pasteCheckText(orderRows())); } }; }
+  if(pc){ const rows=orderRows(); pc.innerHTML = rows.length ? '<h3>粘贴核对</h3><pre>'+esc(pasteCheckText(rows))+'</pre><button type="button" class="btn-soft" id="copyPasteCheck">复制核对清单</button>' : '<h3>粘贴核对</h3>'+(isPublicMode()?'购物车为空，选产品后这里显示行数、总箱数和 SKU×数量清单。':'购物车为空，选产品后这里显示行数、总箱数、预估金额和 SKU×数量清单。'); const b=document.getElementById('copyPasteCheck'); if(b) b.onclick=async()=>{ try{ await navigator.clipboard.writeText(pasteCheckText(orderRows())); alert('已复制核对清单'); }catch(e){ alert(pasteCheckText(orderRows())); } }; }
   const dis = !t.kinds;
   ['cartExportBtn','cartCopyTsv','cartDownloadCsv','cartEmailOrder','cartSmsOrder','cartGenerateText','cartCopyOrderPaste','cartCopyQuotePaste'].forEach(id=>{ const b=document.getElementById(id); if(b) b.disabled=dis; });
 }
@@ -861,7 +897,7 @@ function renderCart(){
           <div class="cart-name">${esc(p.name_en||p.name||'')}</div>
           ${p.name_zh?`<div class="cart-name-zh">${esc(p.name_zh)}</div>`:''}
           <div class="cart-meta">SKU ${esc(p.sku)}${p.pack?' · '+esc(p.pack):''}</div>
-          <div class="cart-price">单价 ${price?'$'+esc(price):'—'} · 行金额 <span class="cart-amount">${amount}</span></div>
+          <div class="cart-price price-only">单价 ${price?'$'+esc(price):'—'} · 行金额 <span class="cart-amount">${amount}</span></div>
           ${unitWarnHTML(p.sku)}${stockHTML(p.sku, qty)}
         </div>
         <div class="cart-ctrl">${qtyHTML(p.sku)}<button type="button" class="cart-del" data-del="${esc(p.sku)}">删除</button></div>
@@ -940,7 +976,7 @@ function handleQtyInput(e){
   if(document.activeElement===input) input.value=input.value.replace(/[^\d]/g,'');
   return true;
 }
-buildCategories(); initCustomers(); initExport(); initCart();
+initPriceMode(); buildCategories(); initCustomers(); initExport(); initCart();
 
 $list.addEventListener('click', e=>{ if(handleQtyClick(e)) return; if(e.target.closest('.pick,textarea,input,button,a')) return; const art=e.target.closest('.card.compact'); if(!art) return; const idx=Number(art.getAttribute('data-idx')); openDetail(currentRows[idx]); });
 document.getElementById('detailClose').onclick = closeDetail;
