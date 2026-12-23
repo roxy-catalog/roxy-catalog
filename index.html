@@ -581,10 +581,13 @@ function outBadgeHTML(sku){
 function stockHTML(sku, qty){
   const m=noteMeta(sku);
   if(m.onHand==null && m.avail==null) return '';
-  if(isOutOfStock(sku)) return outBadgeHTML(sku);
+  if(typeof isPublicMode==='function' && isPublicMode()) return outBadgeHTML(sku);
   const ref=m.avail!=null?m.avail:m.onHand;
-  if(qty && ref!=null && ref<qty) return '<div><span class="out-badge">库存不足</span></div>';
-  return '';
+  const warn=isOutOfStock(sku) || (qty && ref!=null && ref<qty);
+  const parts=[];
+  if(m.onHand!=null) parts.push('库存 '+m.onHand+' '+esc(m.onHandUnit||m.baseUnit));
+  if(m.avail!=null) parts.push('可取 '+m.avail+' '+esc(m.availUnit||m.baseUnit));
+  return `<div class="stock${warn?' warn':''}">${isOutOfStock(sku)?'<span class="out-badge">无货</span>':(warn?'⚠ 库存不足 · ':'')}${parts.join(' · ')}（BC 2026-12-22 库存，Base UOM；购物车按箱，口径不同仅提醒，不拦截）</div>`;
 }
 function card(p, detail, idx){
   const title = p.name || p.name_en || '';
