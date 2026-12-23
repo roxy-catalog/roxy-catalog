@@ -110,6 +110,10 @@ body.guest .cats,body.guest .orderbar,body.guest .panel,body.guest .qty,body.gue
 .unit-warn{font-size:13px;font-weight:700;color:#8a4b08;background:#fff3d6;border-radius:8px;padding:6px 8px;margin-top:6px;line-height:1.45;text-align:left}
 .stock{font-size:13px;font-weight:700;color:#33523f;background:#eef6ee;border-radius:8px;padding:6px 8px;margin-top:6px;line-height:1.45;text-align:left}
 .stock.warn{color:#7a4a00;background:#ffe9a8;border:1px solid #e0a800}
+.out-badge{display:inline-block;font-size:16px;font-weight:900;color:#fff;background:#b42318;border-radius:999px;padding:5px 14px;margin:6px auto 2px;line-height:1.3;letter-spacing:.08em}
+.card.compact .out-badge{font-size:14px;padding:4px 12px}
+.cart-info .out-badge{margin:6px 0 2px}
+.stock .out-badge{margin:0 6px 0 0;vertical-align:middle}
 .paste-check{background:#fff;border:1px dashed #c5c9a8;border-radius:12px;padding:0 12px;margin-top:8px;font-size:14px;line-height:1.55;text-align:left}
 .paste-check summary{cursor:pointer;font-size:16px;font-weight:800;padding:12px 0;min-height:24px;list-style-position:outside}
 .paste-check[open]{max-height:32dvh;overflow-y:auto;padding-bottom:10px}
@@ -565,14 +569,22 @@ function unitWarnHTML(sku){
   if(!m.baseUnit || m.baseUnit==='CS') return '';
   return `<div class="unit-warn">⚠ BC Base Unit=${esc(m.baseUnit)}，请确认录单单位（右侧可选 CS / PK${m.baseUnit!=='PK'?' / '+esc(m.baseUnit):''}）。</div>`;
 }
+function isOutOfStock(sku){
+  const m=noteMeta(sku);
+  if(m.avail!=null) return m.avail<=0;
+  if(m.onHand!=null) return m.onHand<=0;
+  return false;
+}
+function outBadgeHTML(sku){
+  return isOutOfStock(sku) ? '<div><span class="out-badge">无货</span></div>' : '';
+}
 function stockHTML(sku, qty){
   const m=noteMeta(sku);
   if(m.onHand==null && m.avail==null) return '';
-  const warn=(m.onHand!=null && (m.onHand<=0 || (qty && m.onHand<qty)));
-  const parts=[];
-  if(m.onHand!=null) parts.push('库存 '+m.onHand+' '+esc(m.onHandUnit||m.baseUnit));
-  if(m.avail!=null) parts.push('可取 '+m.avail+' '+esc(m.availUnit||m.baseUnit));
-  return `<div class="stock${warn?' warn':''}">${warn?'⚠ ':''}${parts.join(' · ')}（BC 2026-12-22 库存，Base UOM；购物车按箱，口径不同仅提醒，不拦截）</div>`;
+  if(isOutOfStock(sku)) return outBadgeHTML(sku);
+  const ref=m.avail!=null?m.avail:m.onHand;
+  if(qty && ref!=null && ref<qty) return '<div><span class="out-badge">库存不足</span></div>';
+  return '';
 }
 function card(p, detail, idx){
   const title = p.name || p.name_en || '';
@@ -588,14 +600,16 @@ function card(p, detail, idx){
     <div class="sku">${esc(p.sku||'')}</div>
     <div class="pack">${esc(p.pack||'')}</div>
     ${detail && bc?`<img class="bc" src="${esc(bc)}" alt="barcode" referrerpolicy="no-referrer">`:''}
+    ${detail?'':outBadgeHTML(p.sku)}
     ${qtyHTML(p.sku)}
     ${detail?stockHTML(p.sku, qtyOf(p.sku)):''}
     ${detail?`<textarea class="note price-only" data-sku="${esc(p.sku)}" placeholder="仅自己可见的备注" rows="2">${esc(notes[p.sku]||'')}</textarea>
     ${quoteHTML(p.sku)}`:''}
   </article>`;
 }
-function openDetail(p){ const box=document.getElementById('detail'); const body=document.getElementById('detailBody'); if(!box||!body||!p) return; body.innerHTML=card(p,true); box.hidden=false; document.body.classList.add('detail-open'); }
-function closeDetail(){ const box=document.getElementById('detail'); if(box) box.hidden=true; document.body.classList.remove('detail-open'); }
+let currentDetailProduct=null;
+function openDetail(p){ const box=document.getElementById('detail'); const body=document.getElementById('detailBody'); if(!box||!body||!p) return; currentDetailProduct=p; body.innerHTML=card(p,true); box.hidden=false; document.body.classList.add('detail-open'); }
+function closeDetail(){ const box=document.getElementById('detail'); if(box) box.hidden=true; currentDetailProduct=null; document.body.classList.remove('detail-open'); }
 function render(query){
   const rows = search(query);
   $meta.textContent = query ? `“${query}” 找到 ${rows.length} 个产品` : `共 ${PRODUCTS.length} 个产品`;
@@ -638,7 +652,10 @@ function initPriceMode(){
     priceMode = isPublicMode() ? 'private' : 'public';
     try{ localStorage.setItem('roxy_price_mode', priceMode); }catch(e){}
     applyPriceMode();
-    // 核对清单/总金额是按模式生成的文本，切换后立即重刷，避免公共模式残留金额
+    // 切换后立即重刷卡片/详情/购物车：公共模式只显示无货、不残留库存数量与金额
+    if(typeof render==='function' && !isGuest) render($q.value.trim());
+    const detailBox=document.getElementById('detail');
+    if(detailBox && !detailBox.hidden && currentDetailProduct) openDetail(currentDetailProduct);
     if(typeof updateCartSummary==='function') updateCartSummary();
     const cart=document.getElementById('cart');
     if(cart && !cart.hidden && typeof renderCart==='function') renderCart();
