@@ -152,17 +152,16 @@ function locateBcLineColumns() {
     const fields={},counts={};
     for(const [key,labels] of Object.entries(wanted)){
       const matches=heads.filter(h=>labels.includes(norm(h.getAttribute('aria-label')||h.textContent)));
-      // BC may expose both a TH and a nested role=columnheader for one column.
-      // Deduplicate by the containing TH cell, never arbitrarily choose distinct columns.
-      const unique=new Map();
-      for(const h of matches){
-        const th=h.closest('th')||h;
-        const index=Number.isInteger(th.cellIndex)?th.cellIndex:null;
-        const identity=index===null?'unknown-'+heads.indexOf(h):String(index);
-        if(!unique.has(identity)||th.tagName==='TH')unique.set(identity,th);
-      }
-      counts[key]=unique.size;
-      if(unique.size===1)fields[key]=[...unique.values()][0];
+      // Restrict to the physical TH in this table's own header row, not nested tables.
+      const direct=matches.map(h=>h.closest('th')||h).filter(h=>h.closest('table')===table);
+      const unique=[...new Set(direct)];
+      const expected={type:2,item:4,quantity:8,unit:9};
+      const atExpected=unique.filter(h=>h.cellIndex===expected[key]);
+      counts[key]=unique.length;
+      // Include indices only, never business data.
+      if(!('indices' in counts))counts.indices={};
+      counts.indices[key]=unique.map(h=>Number.isInteger(h.cellIndex)?h.cellIndex:null);
+      if(atExpected.length===1)fields[key]=atExpected[0];
     }
     const score=Object.keys(fields).length;
     diagnostics.push({tableIndex:index,score,counts,headerCount:heads.length});
