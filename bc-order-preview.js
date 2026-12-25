@@ -32,6 +32,14 @@
     }};
   }
 
+  // Clear an old preview when cart contents or the selected customer change.
+  window.roxyInvalidateBcPreview = function () {
+    panel.hidden = true;
+    output.value = '';
+    summary.textContent = '';
+    if (details) details.textContent = '';
+  };
+
   btn.addEventListener('click', function () {
     try {
       const result = buildPreview(currentCustomer(), orderRows());
