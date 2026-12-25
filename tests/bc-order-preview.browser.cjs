@@ -30,6 +30,26 @@ const path = require('node:path');
     assert.equal(result.preview.simulationOnly, true);
     await page.evaluate(() => window.roxyInvalidateBcPreview());
     assert.equal(await page.locator('#bcPreviewPanel').isVisible(), false);
+    // Invalid input must not appear as a successful BC order preview.
+    await page.evaluate(() => {
+      window.currentCustomer = () => ({ no: '' });
+      window.orderRows = () => [{ p: { sku: '105059A' }, qty: 0, unit: 'CS' }];
+    });
+    await page.locator('#bcPreviewBtn').click();
+    const invalid = JSON.parse(await page.locator('#bcPreviewJson').inputValue());
+    assert.equal(invalid.valid, false);
+    assert.match(await page.locator('#bcPreviewSummary').innerText(), /请修正/);
+    assert.equal(invalid.preview.simulationOnly, true);
+    // Mixed UOM values must not be added together as if they shared a unit.
+    await page.evaluate(() => {
+      window.currentCustomer = () => ({ no: '100139' });
+      window.orderRows = () => [
+        { p: { sku: '105059A' }, qty: 24, unit: 'PK' },
+        { p: { sku: '106032A' }, qty: 2, unit: 'EA' }
+      ];
+    });
+    await page.locator('#bcPreviewBtn').click();
+    assert.match(await page.locator('#bcPreviewSummary').innerText(), /2 EA、24 PK/);
     assert.deepEqual(errors, []);
     console.log('Chromium smoke test passed: preview, data, invalidation, no page errors');
   } finally {
