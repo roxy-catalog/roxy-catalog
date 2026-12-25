@@ -162,3 +162,11 @@ test('same-unit quantities are combined in the preview summary', () => {
   assert.equal(result.valid, true);
   assert.match(summary.textContent, /2 行；数量：10 CS/);
 });
+
+test('actual control characters in customer and SKU are rejected', () => {
+  const customerNo = ['100139', 'SECOND'].join(String.fromCharCode(10));
+  const sku = ['105059A', 'EXTRA'].join(String.fromCharCode(9));
+  const { result } = run({ no: customerNo }, [item(sku, 1, 'CS')]);
+  assert.equal(result.valid, false);
+  assert.equal(result.errors.filter(e => /换行或制表符/.test(e)).length, 2);
+});
