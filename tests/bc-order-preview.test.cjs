@@ -13,7 +13,8 @@ function run(customer, rows) {
   const panel = { hidden: true, scrollIntoView() {} };
   const summary = { textContent: '' };
   const output = { value: '' };
-  const nodes = { bcPreviewBtn: button, bcPreviewPanel: panel, bcPreviewSummary: summary, bcPreviewJson: output };
+  const details = { textContent: '', style: {} };
+  const nodes = { bcPreviewBtn: button, bcPreviewPanel: panel, bcPreviewSummary: summary, bcPreviewJson: output, bcPreviewDetails: details };
   const context = {
     document: { getElementById(id) { return nodes[id] || null; } },
     currentCustomer() { return customer; },
@@ -23,7 +24,7 @@ function run(customer, rows) {
   vm.runInNewContext(script, context, { timeout: 1000 });
   assert.equal(typeof click, 'function', 'preview button must register click handler');
   click();
-  return { panel, summary, result: JSON.parse(output.value) };
+  return { panel, summary, details, result: JSON.parse(output.value) };
 }
 const item = (sku = '105059A', qty = 24, unit = 'PK') => ({ p: { sku, name_en: 'Sample' }, qty, unit });
 
@@ -79,4 +80,17 @@ test('quantity over cart maximum is rejected', () => {
   const { result } = run({ no: '100139' }, [item('105059A', 10000, 'CS')]);
   assert.equal(result.valid, false);
   assert.match(result.errors.join(' '), /9999/);
+});
+
+test('human-readable preview includes customer and lines', () => {
+  const { details } = run({ no: '100139', name: 'T&T', shipTo: 'STORE01' }, [item()]);
+  assert.match(details.textContent, /100139/);
+  assert.match(details.textContent, /STORE01/);
+  assert.match(details.textContent, /105059A/);
+  assert.match(details.textContent, /24 PK/);
+});
+test('preview treats untrusted names as text rather than HTML', () => {
+  const { details } = run({ no: '100139', name: '<img src=x onerror=alert(1)>' }, [item()]);
+  assert.match(details.textContent, /<img src=x/);
+  assert.equal(details.style.whiteSpace, 'pre-wrap');
 });
