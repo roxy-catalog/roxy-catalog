@@ -156,3 +156,9 @@ test('mixed-unit order summary does not label every quantity as boxes', () => {
   assert.match(summary.textContent, /2 行，共 26 个录单单位/);
   assert.doesNotMatch(summary.textContent, /26 箱/);
 });
+
+test('same-unit quantities are combined in the preview summary', () => {
+  const { summary, result } = run({ no: '100139' }, [item('105059A', 3, 'CS'), item('106032A', 7, 'CS')]);
+  assert.equal(result.valid, true);
+  assert.match(summary.textContent, /2 行；数量：10 CS/);
+});
