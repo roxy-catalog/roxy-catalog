@@ -288,8 +288,10 @@ header h1{display:none;}
       <section id="bcPreviewPanel" hidden aria-label="BC 模拟订单预览" style="margin:10px 0;padding:12px;background:#f5f8ef;border:1px solid #b8c9b6;border-radius:10px">
         <strong>BC Sales Order 模拟预览 · 不会提交真实订单</strong>
         <p id="bcPreviewSummary" role="status"></p>
+        <div id="bcPreviewDetails" style="font-size:13px;line-height:1.5"></div>
+        <details><summary>高级信息：查看模拟 JSON</summary>
         <label for="bcPreviewJson">模拟 JSON（仅在本机显示）</label>
-        <textarea id="bcPreviewJson" readonly rows="9" style="width:100%;font-family:monospace;font-size:12px"></textarea>
+        <textarea id="bcPreviewJson" readonly rows="9" style="width:100%;font-family:monospace;font-size:12px"></textarea></details>
       </section>
       <div class="cart-actions" id="cartExportActions">
         <div class="export-main"><button type="button" class="btn-main" id="cartCopyPasteMain">复制粘贴文本</button><button type="button" class="btn-main" id="cartGenerateText">生成文本（订单格式）</button></div>
