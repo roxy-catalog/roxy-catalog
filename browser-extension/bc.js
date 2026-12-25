@@ -1,10 +1,58 @@
 'use strict';
-// DOM-only inspection. No automated input, saving, or posting in this first safe build.
-chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (message?.type !== 'ROXY_BC_INSPECT') return;
-  const text = (document.body?.innerText || '').slice(0,20000);
-  const quote = /Sales Quote|销售报价单/i.test(text);
-  const order = /Sales Order|销售订单/i.test(text);
-  const grids = document.querySelectorAll('[role="grid"],table').length;
-  respond({ok:true,quote,order,grids,ready:quote && grids>0,location:location.pathname,note:'只读检查。BC 动态控件需要人工测试后才可启用自动填写。'});
-});
+// Read-only BC form discovery. No value extraction, clicks, input or network access.
+// Uses only structural labels so customer/order information is not copied to the extension.
+(function () {
+  const FIELD_HINTS = [
+    ['customer', /customer\s*(no\.?|number)|sell.to\s*customer|客户(编号|号码)/i],
+    ['type', /^(type|类型)$/i],
+    ['item', /^(no\.|number|item\s*(no\.?|number)|商品编号)$/i],
+    ['quantity', /^(quantity|数量)$/i],
+    ['unit', /unit\s*of\s*measure|^(uom|单位)$/i]
+  ];
+  const clean = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  const visible = el => {
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+  };
+  function labelFor(el) {
+    const labels = [
+      el.getAttribute('aria-label'),
+      el.getAttribute('title'),
+      el.getAttribute('placeholder'),
+      el.getAttribute('data-field'),
+      el.getAttribute('data-control-name'),
+      el.labels && [...el.labels].map(label => label.textContent).join(' '),
+      el.closest('[role="gridcell"]')?.getAttribute('aria-label'),
+      el.closest('[role="row"]')?.querySelector('[role="rowheader"]')?.textContent
+    ];
+    return clean(labels.filter(Boolean).join(' '));
+  }
+  function inspect() {
+    const bodyText = (document.body?.innerText || '').slice(0, 12000);
+    const quote = /Sales Quote|销售报价单/i.test(bodyText);
+    const order = /Sales Order|销售订单/i.test(bodyText);
+    const controls = [...document.querySelectorAll('input,textarea,[role="textbox"],[role="combobox"],[contenteditable="true"]')]
+      .filter(visible).slice(0, 300);
+    const fields = Object.fromEntries(FIELD_HINTS.map(([key, regex]) => [
+      key, controls.filter(el => regex.test(labelFor(el))).length
+    ]));
+    const grids = [...document.querySelectorAll('[role="grid"],table')].filter(visible);
+    const headerLabels = [...document.querySelectorAll('[role="columnheader"],th')]
+      .filter(visible).map(el => clean(el.textContent)).filter(Boolean).slice(0, 35);
+    const typeCandidates = controls.filter(el => /^(type|类型)$/i.test(labelFor(el)));
+    return {
+      ok: true, mode: 'read_only_dom_discovery', quote, order,
+      gridCount: grids.length, visibleControls: controls.length,
+      matchedFieldCounts: fields, columnHeaders: headerLabels,
+      typeCellCandidates: typeCandidates.length,
+      canAutofill: false,
+      note: '仅探测可见控件结构；未读取字段值、未填写、未保存。BC 页面可能有 iframe 或虚拟化控件。'
+    };
+  }
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message?.type !== 'ROXY_BC_INSPECT') return;
+    try { respond(inspect()); }
+    catch (error) { respond({ok:false,error:'BC 页面结构检查失败',canAutofill:false}); }
+  });
+})();
