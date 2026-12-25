@@ -5,6 +5,7 @@ on:
       - 'index.html'
       - 'bc-order-preview.js'
       - 'tests/bc-order-preview.test.cjs'
+      - 'tests/bc-order-preview.browser.cjs'
       - '.github/workflows/bc-order-preview-tests.yml'
   workflow_dispatch:
 permissions:
@@ -24,6 +25,8 @@ jobs:
 
   browser-smoke:
     runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,6 +35,5 @@ jobs:
       - name: Install browser test runtime
         run: |
           npm install --no-save --no-package-lock playwright@1.58.2
-          npx playwright install --with-deps chromium
       - name: Run Chromium smoke test
         run: node tests/bc-order-preview.browser.cjs
