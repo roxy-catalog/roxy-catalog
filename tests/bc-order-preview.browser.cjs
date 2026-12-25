@@ -17,6 +17,7 @@ const path = require('node:path');
         <textarea id="bcPreviewJson"></textarea>
         <textarea id="bcPreviewPaste"></textarea>
         <button id="bcPreviewCopy" disabled>Copy</button>
+        <button id="bcPreviewCopyCustomer" disabled>Copy Customer</button>
         <p id="bcPreviewCopyStatus"></p>
       </section>
     `);
@@ -36,6 +37,10 @@ const path = require('node:path');
     const result = JSON.parse(await page.locator('#bcPreviewJson').inputValue());
     assert.equal(result.valid, true);
     assert.equal(result.preview.simulationOnly, true);
+    assert.equal(await page.locator('#bcPreviewCopyCustomer').isEnabled(), true);
+    await page.locator('#bcPreviewCopyCustomer').click();
+    assert.equal(await page.evaluate(() => window.__copied), '100139');
+    assert.match(await page.locator('#bcPreviewCopyStatus').innerText(), /已复制客户编号/);
     assert.equal(await page.locator('#bcPreviewCopy').isEnabled(), true);
     await page.locator('#bcPreviewCopy').click();
     assert.equal(await page.evaluate(() => window.__copied), ['Item', '', '105059A', '', 3, 'CS'].join(String.fromCharCode(9)));
@@ -63,6 +68,7 @@ const path = require('node:path');
       window.__releaseClipboard();
     });
     assert.equal(await page.locator('#bcPreviewCopy').isDisabled(), true);
+    assert.equal(await page.locator('#bcPreviewCopyCustomer').isDisabled(), true);
     assert.equal(await page.locator('#bcPreviewPaste').inputValue(), '');
     assert.equal(await page.locator('#bcPreviewCopyStatus').innerText(), '');
     // Invalid input must not appear as a successful BC order preview.
@@ -112,6 +118,7 @@ const path = require('node:path');
     assert.equal(fullResult.valid, true);
     assert.equal(fullResult.preview.simulationOnly, true);
     assert.equal(await fullPage.locator('#bcPreviewCopy').isEnabled(), true);
+    assert.equal(await fullPage.locator('#bcPreviewCopyCustomer').isEnabled(), true);
     assert.equal(await fullPage.locator('#bcPreviewPaste').inputValue(), ['Item', '', '105059A', '', 1, 'CS'].join(String.fromCharCode(9)));
     await fullPage.evaluate(() => {
       window.__fullCopied = '';
