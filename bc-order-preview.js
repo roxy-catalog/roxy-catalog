@@ -6,6 +6,7 @@
   const output = document.getElementById('bcPreviewJson');
   const summary = document.getElementById('bcPreviewSummary');
   const details = document.getElementById('bcPreviewDetails');
+  const paste = document.getElementById('bcPreviewPaste');
   if (!btn || !panel || !output || !summary) return;
 
   function buildPreview(customer, rows) {
@@ -41,6 +42,7 @@
     output.value = '';
     summary.textContent = '';
     if (details) details.textContent = '';
+    if (paste) paste.value = '';
   };
 
   btn.addEventListener('click', function () {
@@ -73,12 +75,16 @@
           + '\n订单明细：\n' + lines.join('\n');
         details.style.whiteSpace = 'pre-wrap';
       }
+      if (paste) paste.value = result.valid ? result.preview.lines.map(function (line) {
+        return ['Item', '', line.itemNumber, '', line.quantity, line.unitOfMeasureCode].join('\t');
+      }).join('\n') : '';
       output.value = JSON.stringify(result, null, 2);
       panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (err) {
       panel.hidden = false;
       summary.textContent = '预览失败，请检查客户及购物车数据。';
       output.value = '';
+      if (paste) paste.value = '';
       if (details) details.textContent = '';
       console.error('BC preview failed', err);
     }
