@@ -11,6 +11,7 @@
   const copyCustomer = document.getElementById('bcPreviewCopyCustomer');
   let validatedCustomerNo = '';
   const copyStatus = document.getElementById('bcPreviewCopyStatus');
+  const nextStep = document.getElementById('bcPreviewNextStep');
   if (!btn || !panel || !output || !summary) return;
   let previewRevision = 0;
 
@@ -53,6 +54,7 @@
     if (copyCustomer) copyCustomer.disabled = true;
     validatedCustomerNo = '';
     if (copyStatus) copyStatus.textContent = '';
+    if (nextStep) nextStep.textContent = '操作顺序：先复制客户编号并填入 BC，再复制商品行并粘贴到 Type 列。';
   };
 
   btn.addEventListener('click', function () {
@@ -98,6 +100,7 @@
       validatedCustomerNo = result.valid ? result.preview.customerNumber : '';
       if (copyCustomer) copyCustomer.disabled = !validatedCustomerNo;
       if (copyStatus) copyStatus.textContent = '';
+      if (nextStep) nextStep.textContent = result.valid ? '第 1 步：复制客户编号，在 BC 选择对应客户。' : '请先修正订单信息。';
       output.value = JSON.stringify(result, null, 2);
       panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (err) {
@@ -109,6 +112,7 @@
       if (copyCustomer) copyCustomer.disabled = true;
       validatedCustomerNo = '';
       if (copyStatus) copyStatus.textContent = '';
+      if (nextStep) nextStep.textContent = '请先修正订单信息。';
       if (details) details.textContent = '';
       console.error('BC preview failed', err);
     }
@@ -121,6 +125,7 @@
     try {
       await navigator.clipboard.writeText(customerNo);
       if (revision === previewRevision && copyStatus) copyStatus.textContent = '已复制客户编号：' + customerNo + '。请在 BC 客户字段粘贴。';
+      if (revision === previewRevision && nextStep) nextStep.textContent = '第 2 步：在 BC 填入客户编号后，返回这里复制商品行。';
     } catch (err) {
       if (revision === previewRevision && copyStatus) copyStatus.textContent = '无法自动复制客户编号，请从预览明细中手动复制。';
     } finally {
@@ -135,6 +140,7 @@
     try {
       await navigator.clipboard.writeText(text);
       if (revision === previewRevision && copyStatus) copyStatus.textContent = '已复制。请在 BC 商品行第一格（Type）粘贴并核对。';
+      if (revision === previewRevision && nextStep) nextStep.textContent = '第 3 步：在 BC 商品行 Type 列粘贴，核对行数、数量、单位和收货地址。';
     } catch (err) {
       if (revision === previewRevision && copyStatus) copyStatus.textContent = '浏览器未允许自动复制。请展开六列内容手动选择并复制。';
     } finally {
