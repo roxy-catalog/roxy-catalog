@@ -12,12 +12,14 @@
     const errors = [];
     const customerNo = String(customer && customer.no || '').trim();
     if (!customerNo) errors.push('请选择有客户编号的客户。');
+    if (/[\\t\\r\\n]/.test(customerNo)) errors.push('客户编号不能包含换行或制表符。');
     if (!rows.length) errors.push('购物车没有有效商品行。');
     const lines = rows.map(function (entry, i) {
       const sku = String(entry.p && entry.p.sku || '').trim();
       const quantity = Number(entry.qty);
       const uom = String(entry.unit || '').trim().toUpperCase();
       if (!sku) errors.push('第 ' + (i + 1) + ' 行缺少 SKU。');
+      if (/[\\t\\r\\n]/.test(sku)) errors.push('第 ' + (i + 1) + ' 行 SKU 不能包含换行或制表符。');
       if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 9999) errors.push('第 ' + (i + 1) + ' 行数量必须为 1–9999 的整数。');
       if (!/^[A-Z]{1,4}$/.test(uom)) errors.push('第 ' + (i + 1) + ' 行单位必须是 1–4 位英文字母。');
       return { lineNo: i + 1, itemNumber: sku, description: String(entry.p && (entry.p.name_en || entry.p.name) || ''), quantity: quantity, unitOfMeasureCode: uom };
