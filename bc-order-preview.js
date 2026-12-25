@@ -43,6 +43,8 @@
   btn.addEventListener('click', function () {
     try {
       const result = buildPreview(currentCustomer(), orderRows());
+      const itemCount = result.preview.lines.length;
+      const quantityTotal = result.preview.lines.reduce(function (sum, line) { return sum + (Number.isFinite(line.quantity) ? line.quantity : 0); }, 0);
       panel.hidden = false;
       summary.textContent = result.valid
         ? '模拟订单校验通过：' + itemCount + ' 行，共 ' + quantityTotal + ' 个录单单位（可能包含不同单位）。没有创建 BC 订单。'
