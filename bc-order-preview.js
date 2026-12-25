@@ -10,6 +10,7 @@
   const copy = document.getElementById('bcPreviewCopy');
   const copyStatus = document.getElementById('bcPreviewCopyStatus');
   if (!btn || !panel || !output || !summary) return;
+  let previewRevision = 0;
 
   function buildPreview(customer, rows) {
     const errors = [];
@@ -40,6 +41,7 @@
 
   // Clear an old preview when cart contents or the selected customer change.
   window.roxyInvalidateBcPreview = function () {
+    previewRevision += 1;
     panel.hidden = true;
     output.value = '';
     summary.textContent = '';
@@ -50,6 +52,10 @@
   };
 
   btn.addEventListener('click', function () {
+    previewRevision += 1;
+    if (copy) copy.disabled = true;
+    if (paste) paste.value = '';
+    if (copyStatus) copyStatus.textContent = '';
     try {
       const result = buildPreview(currentCustomer(), orderRows());
       const itemCount = result.preview.lines.length;
@@ -99,11 +105,16 @@
   });
   if (copy && paste) copy.addEventListener('click', async function () {
     if (copy.disabled || !paste.value) return;
+    const revision = previewRevision;
+    const text = paste.value;
+    copy.disabled = true;
     try {
-      await navigator.clipboard.writeText(paste.value);
-      if (copyStatus) copyStatus.textContent = '已复制。请在 BC 商品行第一格（Type）粘贴并核对。';
+      await navigator.clipboard.writeText(text);
+      if (revision === previewRevision && copyStatus) copyStatus.textContent = '已复制。请在 BC 商品行第一格（Type）粘贴并核对。';
     } catch (err) {
-      if (copyStatus) copyStatus.textContent = '浏览器未允许自动复制。请展开六列内容手动选择并复制。';
+      if (revision === previewRevision && copyStatus) copyStatus.textContent = '浏览器未允许自动复制。请展开六列内容手动选择并复制。';
+    } finally {
+      if (revision === previewRevision && paste.value === text) copy.disabled = false;
     }
   });
 })();
