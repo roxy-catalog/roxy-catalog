@@ -64,7 +64,7 @@ document.getElementById('diagnostic').onclick=async()=>{
 
 // Run a self-contained read-only probe in each permitted frame. No values, URLs or page text exported.
 function probeBcFrame() {
-  const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();
+  const norm=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
   const patterns={
     type:/^(type|类型)$/,
     item:/^(no[.]?|number|item +no[.]?|item +number|商品编号)$/,
@@ -137,7 +137,7 @@ document.getElementById('columns').onclick=async()=>{
 
 // Highlight only the matching column header and first row cell; never focus, click, type or save.
 function locateBcLineColumns() {
-  const normalized=v=>String(v||'').trim().toLowerCase().replace(/\\s+/g,' ');
+  const normalized=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
   const wanted={
     type:['type','类型'],
     item:['no.','no','item no.','item number','商品编号'],
