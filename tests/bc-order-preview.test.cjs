@@ -153,7 +153,7 @@ test('quantity edits and UOM edits invalidate an existing preview', () => {
 test('mixed-unit order summary does not label every quantity as boxes', () => {
   const { result, summary } = run({ no: '100139' }, [item('105059A', 24, 'PK'), item('106032A', 2, 'EA')]);
   assert.equal(result.valid, true);
-  assert.match(summary.textContent, /2 行，共 26 个录单单位/);
+  assert.match(summary.textContent, /2 行；数量：2 EA、24 PK/);
   assert.doesNotMatch(summary.textContent, /26 箱/);
 });
 
