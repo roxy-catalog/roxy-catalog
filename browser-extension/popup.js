@@ -314,3 +314,44 @@ document.getElementById('rowmap').onclick=async()=>{
   try{await navigator.clipboard.writeText(json)}catch(_){}
  }catch(e){set('商品行映射失败：'+e.message)}
 };
+
+
+// Inspect only target controls' structural attributes, never values or text.
+function probeBcTargetEditors(){
+ const table=[...document.querySelectorAll('table')][4],grid=table?.closest('[role="grid"]');
+ if(!table||!grid)return {found:false,reason:'grid_missing'};
+ const headers=[...table.querySelectorAll('th')];
+ const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+ const fields={type:[2,'type'],item:[4,'no.'],quantity:[8,'quantity'],unit:[9,'unit of measure code']};
+ if(!Object.values(fields).every(([i,label])=>headers.some(h=>h.cellIndex===i&&norm(h.getAttribute('aria-label')||h.textContent)===label)))
+  return {found:false,reason:'header_guard'};
+ const rows=[...grid.querySelectorAll('[role="row"]')].filter(r=>!table.contains(r));
+ const dataRows=rows.filter(r=>[...r.querySelectorAll('td')].filter(c=>c.closest('[role="row"]')===r).length===63);
+ const selector='input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"]';
+ return {found:true,readOnly:true,dataRowCount:dataRows.length,rows:dataRows.slice(0,3).map((row,rowIndex)=>{
+  const cells=[...row.querySelectorAll('td')].filter(c=>c.closest('[role="row"]')===row);
+  const targets={};
+  for(const [key,[index]] of Object.entries(fields)){
+   const cell=cells.find(c=>c.cellIndex===index);
+   const editors=cell?[...cell.querySelectorAll(selector)]:[];
+   targets[key]={cellFound:!!cell,editorCount:editors.length,editors:editors.slice(0,3).map(e=>({
+    tag:e.tagName.toLowerCase(),type:e.tagName==='INPUT'?e.type:null,role:e.getAttribute('role')||null,
+    disabled:!!e.disabled,readOnly:!!e.readOnly,contentEditable:e.getAttribute('contenteditable')||null,
+    visible:!!(e.getClientRects().length),ariaExpanded:e.getAttribute('aria-expanded')||null
+   }))};
+  }
+  return {rowIndex,targets};
+ })};
+}
+document.getElementById('editormap').onclick=async()=>{
+ set('正在检查四列输入控件（只读）…');
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:probeBcTargetEditors});
+  const result={schema:'roxy-bc-target-editors-v1',mode:'read_only',frames:frames.map(f=>({frameId:f.frameId,...f.result}))};
+  const json=JSON.stringify(result,null,2);
+  set('四列输入控件结构：\n'+json);
+  try{await navigator.clipboard.writeText(json)}catch(_){}
+ }catch(e){set('输入控件检查失败：'+e.message)}
+};
