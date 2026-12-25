@@ -355,3 +355,52 @@ document.getElementById('editormap').onclick=async()=>{
   try{await navigator.clipboard.writeText(json)}catch(_){}
  }catch(e){set('输入控件检查失败：'+e.message)}
 };
+
+
+// Safe preflight: locate a single editable row and validate four real inputs.
+// This function does not read values or dispatch any events.
+function preflightBcEditableRow(){
+ const table=[...document.querySelectorAll('table')][4],grid=table?.closest('[role="grid"]');
+ if(!table||!grid)return {ready:false,reason:'grid_missing',readOnly:true};
+ const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+ const columns={type:[2,'type'],item:[4,'no.'],quantity:[8,'quantity'],unit:[9,'unit of measure code']};
+ const headers=[...table.querySelectorAll('th')];
+ if(!Object.values(columns).every(([i,label])=>headers.some(h=>h.cellIndex===i&&norm(h.getAttribute('aria-label')||h.textContent)===label)))
+  return {ready:false,reason:'header_guard',readOnly:true};
+ const rows=[...grid.querySelectorAll('[role="row"]')].filter(r=>!table.contains(r));
+ const candidates=[];
+ for(const row of rows){
+  const cells=[...row.querySelectorAll('td')].filter(c=>c.closest('[role="row"]')===row);
+  if(cells.length!==63)continue;
+  const inputs={};
+  let valid=true;
+  for(const [key,[index]] of Object.entries(columns)){
+   const cell=cells.find(c=>c.cellIndex===index);
+   const matches=cell?[...cell.querySelectorAll('input')].filter(e=>e.type==='text'&&!e.disabled&&!e.readOnly&&e.getClientRects().length>0):[];
+   if(matches.length!==1){valid=false;break}
+   inputs[key]=matches[0];
+  }
+  if(valid)candidates.push({row,inputs});
+ }
+ if(candidates.length!==1)return {ready:false,reason:'editable_row_not_unique',candidateCount:candidates.length,readOnly:true};
+ const roles=Object.fromEntries(Object.entries(candidates[0].inputs).map(([k,e])=>[k,e.getAttribute('role')||null]));
+ const expected={type:'combobox',item:'combobox',quantity:'textbox',unit:'combobox'};
+ if(!Object.entries(expected).every(([k,role])=>roles[k]===role))
+  return {ready:false,reason:'editor_role_mismatch',roles,readOnly:true};
+ return {ready:true,readOnly:true,editableRowCount:1,fields:roles,
+  note:'No values read, no input, focus, click or save.'};
+}
+document.getElementById('preflight').onclick=async()=>{
+ set('正在验证可编辑商品行（不填写）…');
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:preflightBcEditableRow});
+  const ready=frames.filter(f=>f.result?.ready);
+  const result={schema:'roxy-bc-editable-row-preflight-v1',mode:'read_only',
+   ready:ready.length===1,frames:frames.map(f=>({frameId:f.frameId,...f.result}))};
+  const json=JSON.stringify(result,null,2);
+  set('可编辑行预检：\n'+json);
+  try{await navigator.clipboard.writeText(json)}catch(_){}
+ }catch(e){set('可编辑行预检失败：'+e.message)}
+};
