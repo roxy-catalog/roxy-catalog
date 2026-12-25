@@ -80,8 +80,11 @@ npx playwright install chromium
 node tests/bc-order-preview.browser.cjs
 node tests/order-simulator.browser.cjs
 node tests/bc-integration.browser.cjs
+node tests/bc-extension.browser.cjs
 ```
 
 [本地 Sales Order 自动下单模拟](docs/bc-sales-order-simulator.md)包含启动指令与 Sandbox 验收条件。
 
 [BC API 接入与正式 Quote 只读验收](docs/bc-api-connection.md)包含 Entra 设置、命令和 Sandbox 购物车入口。
+
+[Roxy → BC 报价单扩展](browser-extension/README.md)提供安装、更新和首次实机验收步骤。

@@ -1,0 +1,464 @@
+'use strict';
+
+// Injected in the isolated world. Evaluating this file only discovers the target.
+(() => {
+  if (globalThis.roxyQuoteFill) return globalThis.roxyQuoteFill.inspect();
+
+  const quote = 'Q00000109';
+  const heading = 'h1,h2,h3,h4,[role="heading"]';
+  const gridSelector = '[role="grid"],[role="treegrid"]';
+  const rowSelector = 'tr,[role="row"]';
+  const cellSelector = 'td,[role="gridcell"],[role="cell"]';
+  const editorSelector = 'input:not([type="hidden"]),textarea,select';
+  const aliases = {
+    type: ['type', '类型'],
+    item: ['no.', 'no', 'item no.', 'item number', '商品编号'],
+    description: ['description', '描述', '说明'],
+    quantity: ['quantity', 'qty.', '数量'],
+    unit: ['unit of measure code', 'unit of measure', 'uom', '单位', '计量单位代码']
+  };
+  const clean = value => String(value ?? '').replace(/[\s\u200b]+/g, ' ').trim();
+  const key = value => clean(value).toUpperCase();
+  const visible = el => Boolean(el?.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden' &&
+    !el.closest('[aria-hidden="true"],[inert]');
+  const shown = (root, selector) => [...root.querySelectorAll(selector)].filter(visible);
+  const one = list => list.length === 1 ? list[0] : null;
+  const matches = (text, options) => options.includes(clean(text).toLowerCase());
+  const problem = (code, message) => Object.assign(new Error(message), { code });
+
+  function ownHeaders(table) {
+    return [...new Set(shown(table, 'th,[role="columnheader"]').map(node => node.closest('th') || node))]
+      .filter(node => node.closest('table') === table);
+  }
+
+  function columns(table, definitions) {
+    const headers = ownHeaders(table);
+    const fields = {};
+    for (const [field, names] of Object.entries(definitions)) {
+      const head = one(headers.filter(node =>
+        [node.getAttribute('aria-label'), node.innerText, node.querySelector('button,[title]')?.getAttribute('title')]
+          .some(label => matches(label, names))));
+      if (!head) return null;
+      fields[field] = head;
+    }
+    return fields;
+  }
+
+  function cell(row, head) {
+    if (!head) return null;
+    const cells = [...row.querySelectorAll(cellSelector)].filter(node => node.closest(rowSelector) === row);
+    const index = head.getAttribute('aria-colindex');
+    return (index && one(cells.filter(node => node.getAttribute('aria-colindex') === index))) ||
+      cells.find(node => Number.isInteger(head.cellIndex) && node.cellIndex === head.cellIndex) ||
+      cells[[...head.parentElement.children].indexOf(head)] || null;
+  }
+
+  function editor(element) {
+    return element && one(shown(element, editorSelector).filter(input => !input.disabled && !input.readOnly &&
+      input.getAttribute('aria-readonly') !== 'true' && input.getAttribute('aria-disabled') !== 'true'));
+  }
+
+  function value(element) {
+    if (!element) return null;
+    const input = one(shown(element, editorSelector));
+    const raw = clean(input instanceof HTMLSelectElement ? input.selectedOptions[0]?.text : input ? input.value : element.innerText);
+    return raw === '(Blank)' || raw === '(空白)' ? '' : raw;
+  }
+
+  function card() {
+    if (location.origin !== 'https://businesscentral.dynamics.com' ||
+      !/\/Production\/?$/i.test(location.pathname)) return null;
+    const number = one(shown(document, heading).filter(el => clean(el.innerText) === quote));
+    const scope = number?.closest('[id$="_form"],[role="dialog"],form');
+    if (!scope || !shown(scope, heading).some(el => matches(el.innerText, ['sales quote', '销售报价单', '销售报价']))) return null;
+    return scope;
+  }
+
+  function findGrid(scope) {
+    const candidates = shown(scope, 'table').map(table => ({
+      table,
+      grid: table.closest(gridSelector) || table,
+      fields: columns(table, aliases)
+    })).filter(entry => entry.fields);
+    return one(candidates);
+  }
+
+  function dataRows(grid) {
+    return shown(grid, rowSelector).filter(row =>
+      row.querySelector(cellSelector) && (!row.closest(gridSelector) || row.closest(gridSelector) === grid));
+  }
+
+  function readRow({ fields }, row) {
+    return Object.fromEntries(Object.entries(fields).map(([field, head]) => [field, value(cell(row, head))]));
+  }
+
+  function blank(context, row) {
+    const { item, type, description, quantity, unit } = readRow(context, row);
+    return item === '' && description === '' && unit === '' &&
+      (quantity === '' || /^0(?:[.,]0+)?$/.test(quantity || '')) && (type === '' || key(type) === 'ITEM');
+  }
+
+  function customer(scope) {
+    const inputs = shown(scope, editorSelector);
+    const labels = ['customer no.', 'customer number', 'sell-to customer no.', '客户编号', '客户号码'];
+    const labelled = inputs.filter(input => {
+      const ids = (input.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+      const companion = input.id.endsWith('ee') ? document.getElementById(input.id.slice(0, -2) + 'lbl') : null;
+      const labelsFor = [...(input.labels || []), ...ids.map(id => document.getElementById(id)), companion];
+      return matches(input.getAttribute('aria-label'), labels) || labelsFor.some(label => matches(label?.textContent, labels));
+    });
+    return one(labelled)?.value?.trim() || '';
+  }
+
+  function inspect() {
+    const scope = card();
+    const context = scope && findGrid(scope);
+    return {
+      confirmedQuote: Boolean(scope),
+      ready: Boolean(context),
+      blankRows: context ? dataRows(context.grid).filter(row => blank(context, row)).length : 0,
+      readOnly: true
+    };
+  }
+
+  function itemPickerTable(table) {
+    const heads = ownHeaders(table);
+    if (heads.length !== 7 || !heads.some(head => /base unit of measure|基本计量单位/i.test(clean(head.innerText)))) return null;
+    return columns(table, { item: aliases.item, description: aliases.description })?.item || null;
+  }
+
+  function unitPickerTable(table) {
+    return columns(table, { code: ['code', 'unit of measure code', '代码', '计量单位代码'], description: aliases.description })?.code || null;
+  }
+
+  function pickers(context, field, input) {
+    const roots = new Set();
+    const linkIds = ['aria-controls', 'aria-owns'].flatMap(name => (input.getAttribute(name) || '').split(/\s+/)).filter(Boolean);
+    for (const id of linkIds) {
+      const root = document.getElementById(id);
+      if (visible(root) && !context.grid.contains(root)) roots.add(root);
+    }
+    // BC's item lookup has a separate seven-column table plus a virtualized row container.
+    const tables = shown(document, 'table').filter(table => !context.grid.contains(table));
+    const matching = tables.map(table => {
+      const head = (field === 'item' ? itemPickerTable : unitPickerTable)(table);
+      return head && { root: table.closest(gridSelector) || table, head };
+    }).filter(Boolean);
+    if (roots.size) {
+      const linked = matching.filter(entry => [...roots].some(root => root.contains(entry.root) || entry.root.contains(root)));
+      return linked.length ? linked : [...roots].filter(root => root.matches('[role="listbox"]'))
+        .map(root => ({ root, head: null }));
+    }
+    return matching;
+  }
+
+  function optionsFor(picker, expected) {
+    if (!picker.head) {
+      return shown(picker.root, '[role="option"]').filter(node => key(node.innerText) === key(expected));
+    }
+    return dataRows(picker.root).map(row => cell(row, picker.head)).filter(node => value(node) !== null &&
+      key(value(node)) === key(expected));
+  }
+
+  function clickExact(option, expected) {
+    const targets = shown(option, 'button,a,[role="button"],[tabindex]').filter(node =>
+      key(node.innerText || node.getAttribute('aria-label')) === key(expected));
+    const target = targets.length ? one(targets) : option;
+    if (!target) throw problem('lookup_target_ambiguous', '匹配项内有多个可点击控件。');
+    const box = target.getBoundingClientRect();
+    const opts = { bubbles: true, cancelable: true, composed: true,
+      clientX: box.left + box.width / 2, clientY: box.top + box.height / 2, button: 0 };
+    const pointer = { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+    target.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
+    if (!target.isConnected) return;
+    target.dispatchEvent(new MouseEvent('mousedown', { ...opts, buttons: 1 }));
+    if (!target.isConnected) return;
+    target.dispatchEvent(new PointerEvent('pointerup', { ...pointer, buttons: 0 }));
+    if (!target.isConnected) return;
+    target.dispatchEvent(new MouseEvent('mouseup', { ...opts, buttons: 0 }));
+    if (target.isConnected) target.dispatchEvent(new MouseEvent('click', { ...opts, buttons: 0 }));
+  }
+
+  function setInput(input, next) {
+    const prototype = input instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    if (!(input instanceof HTMLInputElement || input instanceof HTMLSelectElement)) {
+      throw problem('unsupported_editor', '无法安全写入此编辑控件。');
+    }
+    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(input, next);
+    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  }
+
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  async function fill(lines, cartCustomer, gate, report, aborted, timing = {}) {
+    const waitMs = timing.waitMs ?? 6500;
+    const stableMs = timing.stableMs ?? 500;
+    const pollMs = timing.pollMs ?? 70;
+    const startedAt = location.href;
+    const scope = card();
+    const context = scope && findGrid(scope);
+    const baselineAlerts = new Set(shown(document, '[role="alert"],[role="alertdialog"]')
+      .map(node => clean(node.innerText)).filter(Boolean));
+    let stage = 'preflight';
+    let completed = 0;
+    let current;
+
+    function check(row) {
+      if (aborted() || document.visibilityState !== 'visible') throw problem('stopped', '已停止填写。');
+      if (startedAt !== location.href || !context || card() !== scope || !context.grid.isConnected ||
+        findGrid(scope)?.table !== context.table) throw problem('frame_changed', '报价单或 Lines 网格已变更。');
+      if (shown(document, '[role="dialog"],[role="alertdialog"]').some(node => !node.contains(context.grid))) {
+        throw problem('bc_dialog', 'BC 打开了对话框，需人工核对。');
+      }
+      const alert = shown(document, '[role="alert"],[role="alertdialog"]').some(node => {
+        const text = clean(node.innerText);
+        return text && !baselineAlerts.has(text);
+      });
+      if (alert || (row && shown(row, '[aria-invalid="true"],.validation-error,.error-message').length)) {
+        throw problem('bc_validation', 'BC 拒绝校验当前商品行，请查看页面提示。');
+      }
+    }
+
+    async function guarded(action, sku) {
+      if (!await gate(sku)) throw problem('stopped', '标签页不再处于当前确认的运行中。');
+      check();
+      return action();
+    }
+
+    async function until(read, code, message, validate) {
+      let previous = '';
+      let since = 0;
+      const deadline = Date.now() + waitMs;
+      do {
+        check(validate?.());
+        const result = read();
+        const fingerprint = result && result.fingerprint;
+        if (fingerprint && fingerprint === previous && Date.now() - since >= stableMs) return result;
+        if (fingerprint !== previous) { previous = fingerprint; since = Date.now(); }
+        await pause(pollMs);
+      } while (Date.now() < deadline);
+      throw problem(code, message);
+    }
+
+    function beginEditor(row, field) {
+      const target = cell(row, context.fields[field]);
+      if (!target || !row.isConnected) throw problem('row_changed', '目标商品行已变化。');
+      const initial = editor(target);
+      if (initial) initial.focus();
+      else target.click();
+      return editor(target);
+    }
+
+    function owned(row, field, input) {
+      return row.isConnected && editor(cell(row, context.fields[field])) === input && document.activeElement === input;
+    }
+
+    async function choose(row, field, input, expected, sku) {
+      if (pickers(context, field, input).length) throw problem('lookup_already_open', '请先关闭当前下拉列表。');
+      await guarded(() => {
+        if (!owned(row, field, input) || (field === 'item' && !blank(context, row))) {
+          throw problem('row_changed', '下拉输入框已离开当前待填行。');
+        }
+        setInput(input, expected);
+      }, sku);
+      let seen = false;
+      let matched;
+      try {
+        matched = await until(() => {
+          if (!owned(row, field, input) || key(input.value) !== key(expected)) {
+            throw problem('lookup_focus_lost', '下拉列表已失去当前输入框的焦点。');
+          }
+          const active = pickers(context, field, input);
+          if (active.length > 1) throw problem('lookup_ambiguous', '存在多个下拉列表。');
+          if (!active.length || active[0].root.closest('[aria-busy="true"]') ||
+            shown(active[0].root, '[aria-busy="true"]').length) return null;
+          seen = true;
+          const hits = optionsFor(active[0], expected);
+          if (hits.length > 1) throw problem('lookup_duplicate', '商品或单位编号存在多个精确匹配。');
+          return hits.length ? { fingerprint: key(value(hits[0])), option: hits[0], picker: active[0].root } : null;
+        }, 'lookup_timeout', '等待 BC 下拉列表超时。', () => row);
+      } catch (error) {
+        if (error.code === 'lookup_timeout' && seen) throw problem('lookup_no_match', '加载的下拉列表中没有找到精确匹配。');
+        throw error;
+      }
+      await guarded(() => {
+        const active = one(pickers(context, field, input));
+        if (!owned(row, field, input) || active?.root !== matched.picker ||
+          one(optionsFor(active, expected)) !== matched.option) {
+          throw problem('lookup_changed', '下拉选项在选择前发生变化。');
+        }
+        clickExact(matched.option, expected);
+      }, sku);
+    }
+
+    function rowsFor(sku) {
+      return dataRows(context.grid).filter(row => key(readRow(context, row).item) === key(sku));
+    }
+
+    try {
+      check();
+      if (customer(scope) !== cartCustomer) throw problem('customer_mismatch', '报价单客户编号与购物车不匹配，或无法安全读取。');
+      const duplicates = lines.filter(line => rowsFor(line.sku).length);
+      if (duplicates.length) throw problem('existing_item', '报价单已出现购物车 SKU ' + duplicates[0].sku + '，为防重复已停止。');
+
+      for (const line of lines) {
+        current = line.sku;
+        stage = 'empty_row';
+        await report({ stage, completed, sku: current });
+        check();
+        if (rowsFor(current).length) throw problem('existing_item', '该 SKU 已出现在报价单。');
+        const rows = dataRows(context.grid);
+        const lastItem = rows.findLastIndex(row => Boolean(readRow(context, row).item));
+        const blanks = rows.slice(lastItem + 1).filter(row => blank(context, row));
+        const row = blanks.find(row => editor(cell(row, context.fields.item))) || blanks[0];
+        if (!row) throw problem('no_empty_row', '没有找到已有商品之后的空白商品行。');
+        if (!editor(cell(row, context.fields.item))) {
+          await guarded(() => {
+            if (!blank(context, row)) throw problem('row_changed', '目标商品行已非空白。');
+            beginEditor(row, 'type');
+          }, current);
+          await until(() => blank(context, row) && editor(cell(row, context.fields.item))
+            ? { fingerprint: 'active-empty-row' } : null, 'row_activation_timeout', 'BC 没有激活指定的空白商品行。');
+        }
+
+        stage = 'type';
+        if (key(readRow(context, row).type) !== 'ITEM') {
+          await guarded(() => {
+            if (!blank(context, row)) throw problem('row_changed', '目标商品行已非空白。');
+            const input = beginEditor(row, 'type');
+            if (!input || !owned(row, 'type', input)) throw problem('type_editor', '找不到 Type 编辑控件。');
+            const itemOption = input instanceof HTMLSelectElement
+              ? one([...input.options].filter(option => key(option.text) === 'ITEM')) : null;
+            if (input instanceof HTMLSelectElement && !itemOption) throw problem('type_editor', 'Type 列没有唯一 Item 选项。');
+            setInput(input, itemOption ? itemOption.value : 'Item');
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+          }, current);
+        }
+
+        stage = 'item_lookup';
+        await report({ stage, completed, sku: current });
+        const itemInput = await guarded(() => {
+          if (!blank(context, row)) throw problem('row_changed', '目标商品行已非空白。');
+          const input = beginEditor(row, 'item');
+          const type = readRow(context, row).type;
+          const typeEditor = editor(cell(row, context.fields.type));
+          const selectedText = typeEditor instanceof HTMLSelectElement ? typeEditor.selectedOptions[0]?.text : '';
+          if (!input || (key(type) !== 'ITEM' && key(selectedText) !== 'ITEM')) {
+            throw problem('type_unverified', '无法确认 Type 已设为 Item 或找到 No. 编辑控件。');
+          }
+          return input;
+        }, current);
+        await choose(row, 'item', itemInput, current, current);
+
+        stage = 'selection';
+        const selected = await until(() => {
+          const accepted = one(rowsFor(current));
+          const description = accepted && readRow(context, accepted).description;
+          const unit = accepted && readRow(context, accepted).unit;
+          return description && unit && !pickers(context, 'item', itemInput).length
+            ? { fingerprint: JSON.stringify([description, unit]), row: accepted } : null;
+        }, 'selection_unverified', 'BC 未确认商品选择。No.、新描述、默认单位或下拉关闭状态不完整。', () => one(rowsFor(current)));
+
+        stage = 'unit';
+        await report({ stage, completed, sku: current });
+        if (key(readRow(context, selected.row).unit) !== key(line.unit)) {
+          const input = await guarded(() => {
+            if (one(rowsFor(current)) !== selected.row) throw problem('row_changed', '商品选择后目标行变化。');
+            return beginEditor(selected.row, 'unit');
+          }, current);
+          if (!input) throw problem('unit_editor', '找不到单位输入框。');
+          if (input instanceof HTMLSelectElement) {
+            await guarded(() => {
+              const option = one([...input.options].filter(option => !option.disabled &&
+                (key(option.text) === key(line.unit) || key(option.value) === key(line.unit))));
+              if (!option || !owned(selected.row, 'unit', input)) throw problem('unit_no_match', '单位列表没有唯一精确匹配。');
+              setInput(input, option.value);
+              input.dispatchEvent(new Event('change', { bubbles: true }));
+            }, current);
+          } else {
+            await choose(selected.row, 'unit', input, line.unit, current);
+          }
+          await until(() => {
+            const found = one(rowsFor(current));
+            return found && key(readRow(context, found).unit) === key(line.unit) && !pickers(context, 'unit', input).length
+              ? { fingerprint: key(line.unit) } : null;
+          }, 'unit_unverified', 'BC 没有接受购物车单位。', () => one(rowsFor(current)));
+        }
+
+        stage = 'quantity';
+        await report({ stage, completed, sku: current });
+        const input = await guarded(() => {
+          const found = one(rowsFor(current));
+          if (!found || key(readRow(context, found).unit) !== key(line.unit)) throw problem('row_changed', '写数量前无法确认商品和单位。');
+          const quantity = beginEditor(found, 'quantity');
+          if (!quantity || !owned(found, 'quantity', quantity)) throw problem('quantity_editor', '数量列不可编辑。');
+          setInput(quantity, String(line.quantity));
+          quantity.dispatchEvent(new Event('change', { bubbles: true }));
+          return quantity;
+        }, current);
+
+        await guarded(() => {
+          const found = one(rowsFor(current));
+          if (!found) throw problem('row_changed', '数量校验期间目标行已变化。');
+          check(found);
+          const rows = dataRows(context.grid);
+          const next = rows.slice(rows.indexOf(found) + 1).find(candidate => blank(context, candidate));
+          if (next) beginEditor(next, 'type');
+          if (document.activeElement === input) input.blur();
+        }, current);
+
+        await until(() => {
+          const found = one(rowsFor(current));
+          if (!found) return null;
+          const data = readRow(context, found);
+          // A read-only cell after leaving the row is stronger evidence than our own input value.
+          const displayQty = !editor(cell(found, context.fields.quantity));
+          const recorded = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.0+)?$/.test(data.quantity || '') &&
+            Number(data.quantity.replaceAll(',', '')) === line.quantity;
+          const busy = shown(scope, '[aria-busy="true"],[role="status"],[aria-live]').some(node =>
+            node.getAttribute('aria-busy') === 'true' || /^(saving|not saved|正在保存|未保存)[.…]*$/i.test(clean(node.innerText)));
+          return displayQty && recorded && !busy && data.description && key(data.type) === 'ITEM' && key(data.unit) === key(line.unit)
+            ? { fingerprint: JSON.stringify(data) } : null;
+        }, 'quantity_unverified', '未能在退出商品行后确认数量、单位和 BC 校验结果。', () => one(rowsFor(current)));
+        completed += 1;
+        await report({ stage: 'verified', completed, sku: current });
+      }
+      return { ok: true, stage: 'done', completed };
+    } catch (error) {
+      return { ok: false, stage, completed, sku: current, code: error.code || 'unexpected', error: error.message };
+    }
+  }
+
+  let stop;
+  function receive(message, sender, respond) {
+    if (sender.id !== chrome.runtime.id) return;
+    if (message?.type === 'ROXY_FILL_CANCEL') {
+      stop?.();
+      respond({ ok: true });
+      return;
+    }
+    if (message?.type !== 'ROXY_FILL_RUN') return;
+    if (stop) { respond({ ok: false, error: '当前框架已有填写任务。' }); return; }
+    let cancelled = false;
+    stop = () => { cancelled = true; };
+    const onHuman = event => { if (event.isTrusted) stop?.(); };
+    window.addEventListener('pagehide', stop);
+    document.addEventListener('pointerdown', onHuman, true);
+    document.addEventListener('keydown', onHuman, true);
+    const send = info => chrome.runtime.sendMessage({ ...info, runId: message.runId });
+    fill(message.lines, message.customer, async sku => (await send({ type: 'ROXY_FILL_GATE', sku }))?.ok,
+      progress => send({ type: 'ROXY_FILL_PROGRESS', progress }), () => cancelled)
+      .then(respond)
+      .finally(() => {
+        window.removeEventListener('pagehide', stop);
+        document.removeEventListener('pointerdown', onHuman, true);
+        document.removeEventListener('keydown', onHuman, true);
+        stop = null;
+      });
+    return true;
+  }
+
+  chrome.runtime.onMessage.addListener(receive);
+  globalThis.roxyQuoteFill = { inspect, fill };
+  return inspect();
+})();

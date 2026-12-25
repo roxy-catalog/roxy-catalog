@@ -58,9 +58,9 @@
   // Structural-only column discovery: never reads cell values or field values.
   const TARGET_COLUMNS = {
     type: /^(type|类型)$/i,
-    item: /^(no\\.?|number|item\\s*(no\\.?|number)|商品编号)$/i,
+    item: /^(no\.?|number|item\s*(no\.?|number)|商品编号)$/i,
     quantity: /^(quantity|数量)$/i,
-    unit: /^(unit\\s*of\\s*measure(?:\\s*code)?|uom|单位)$/i
+    unit: /^(unit\s*of\s*measure(?:\s*code)?|uom|单位)$/i
   };
   function columnStructure() {
     const headers = [...document.querySelectorAll('th,[role="columnheader"]')].filter(visible);
