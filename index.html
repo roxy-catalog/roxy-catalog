@@ -721,6 +721,7 @@ function buildCategories(){
 // ---- customers ----
 function customerLabel(c){ const name=String(c.name||'').trim(); return name ? ((c.no?c.no+' · ':'') + name) : String(c.no||'（未填号码）'); }
 function renderCustomers(){
+  if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview();
   const sel=document.getElementById('customerSelect');
   sel.innerHTML = '<option value="">请选择客户</option>' + customerStore.customers.map(c=>`<option value="${esc(c.id)}">${esc(customerLabel(c))}</option>`).join('');
   sel.value = customerStore.currentId || '';
@@ -912,6 +913,7 @@ function renderCartCustomer(){
     + (cur.shipTo ? '<br>Ship-to Code：' + esc(cur.shipTo) : '<br>Ship-to Code：<span class="warn">未填</span>');
 }
 function renderCart(){
+  if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview();
   renderCartCustomer();
   const wrap=document.getElementById('cartRows');
   const rows=orderRows();
