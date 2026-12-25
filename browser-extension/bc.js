@@ -41,11 +41,16 @@
     const headerLabels = [...document.querySelectorAll('[role="columnheader"],th')]
       .filter(visible).map(el => clean(el.textContent)).filter(Boolean).slice(0, 35);
     const typeCandidates = controls.filter(el => /^(type|类型)$/i.test(labelFor(el)));
+    const frames = [...document.querySelectorAll('iframe')];
+    const editableGrids = [...document.querySelectorAll('[role="grid"],[role="treegrid"]')].filter(visible);
     return {
       ok: true, mode: 'read_only_dom_discovery', quote, order,
       gridCount: grids.length, visibleControls: controls.length,
       matchedFieldCounts: fields, columnHeaders: headerLabels,
       typeCellCandidates: typeCandidates.length,
+      iframeCount: frames.length,
+      editableGridCount: editableGrids.length,
+      frameInspectionLimitation: frames.length > 0 ? 'iframe 内容未检测；需要确认 BC 表格是否位于框架内' : null,
       canAutofill: false,
       note: '仅探测可见控件结构；未读取字段值、未填写、未保存。BC 页面可能有 iframe 或虚拟化控件。'
     };
