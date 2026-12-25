@@ -44,7 +44,14 @@ function orderPayload(input) {
   return { customerNumber: input.customerNumber, shipToCode: input.shipToCode, lines };
 }
 
-function openOrderStore(filename) {
+function requestIdOf(value) {
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)) {
+    throw new OrderError(400, '订单请求编号无效。');
+  }
+  return value;
+}
+
+function openOrderStore(filename, { gateway, loseFirstReceipt = false } = {}) {
   const db = new DatabaseSync(filename);
   db.exec(`
     PRAGMA busy_timeout = 5000;
@@ -53,34 +60,98 @@ function openOrderStore(filename) {
       request_id TEXT NOT NULL UNIQUE,
       payload TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS order_requests (
+      request_id TEXT PRIMARY KEY,
+      payload TEXT NOT NULL,
+      order_number TEXT
+    ) STRICT;
+    -- Original simulator databases contain completed orders without request rows.
+    INSERT INTO order_requests (request_id, payload, order_number)
+      SELECT request_id, payload, printf('SIM-%06d', id) FROM orders WHERE true
+      ON CONFLICT(request_id) DO NOTHING;
   `);
-  const insert = db.prepare(`
-    INSERT INTO orders (request_id, payload) VALUES (?, ?)
-    ON CONFLICT(request_id) DO NOTHING RETURNING id
+  const reserve = db.prepare(`
+    INSERT INTO order_requests (request_id, payload) VALUES (?, ?)
+    ON CONFLICT(request_id) DO NOTHING RETURNING request_id
   `);
-  const find = db.prepare('SELECT id, payload FROM orders WHERE request_id = ?');
+  const find = db.prepare('SELECT payload, order_number FROM order_requests WHERE request_id = ?');
+  const recordReceipt = db.prepare('UPDATE order_requests SET order_number = ? WHERE request_id = ? AND order_number IS NULL');
+
+  if (!gateway) {
+    const insertOrder = db.prepare('INSERT INTO orders (request_id, payload) VALUES (?, ?) RETURNING id');
+    const findOrder = db.prepare('SELECT id, payload FROM orders WHERE request_id = ?');
+    const resultOf = row => ({ orderNumber: 'SIM-' + String(row.id).padStart(6, '0'), payload: row.payload });
+    gateway = {
+      async create(requestId, payload) {
+        // This insert commits independently of the request journal update.
+        const order = insertOrder.get(requestId, payload);
+        if (loseFirstReceipt) {
+          loseFirstReceipt = false;
+          throw new Error('Simulated timeout after downstream commit');
+        }
+        return resultOf({ ...order, payload });
+      },
+      async find(requestId) {
+        const row = findOrder.get(requestId);
+        return row ? resultOf(row) : null;
+      }
+    };
+  }
+
+  function receipt(requestId, row, replayed) {
+    return {
+      requestId,
+      orderNumber: row.order_number,
+      status: 'Draft',
+      simulationOnly: true,
+      replayed,
+      ...JSON.parse(row.payload)
+    };
+  }
+
+  function pending(requestId, status = 'PendingVerification') {
+    return { requestId, status, simulationOnly: true };
+  }
+
+  function confirm(requestId, row, downstream, replayed) {
+    if (!downstream) return pending(requestId);
+    if (downstream.payload !== row.payload || !downstream.orderNumber) {
+      return pending(requestId, 'NeedsReview');
+    }
+    recordReceipt.run(downstream.orderNumber, requestId);
+    const saved = find.get(requestId);
+    if (saved.order_number !== downstream.orderNumber) return pending(requestId, 'NeedsReview');
+    return receipt(requestId, saved, replayed);
+  }
+
+  async function reconcile(requestId, row) {
+    if (row.order_number) return receipt(requestId, row, true);
+    let downstream;
+    try { downstream = await gateway.find(requestId); }
+    catch { return pending(requestId); }
+    return confirm(requestId, row, downstream, true);
+  }
 
   return {
-    create(input) {
-      const requestId = input?.requestId;
-      if (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId)) {
-        throw new OrderError(400, '订单请求编号无效。');
-      }
-      const order = orderPayload(input);
-      const payload = JSON.stringify(order);
-      const added = insert.get(requestId, payload);
-      const saved = added || find.get(requestId);
-      if (!added && saved.payload !== payload) {
-        throw new OrderError(409, '同一个请求编号已经用于另一份订单。');
-      }
-      return {
-        requestId,
-        orderNumber: 'SIM-' + String(saved.id).padStart(6, '0'),
-        status: 'Draft',
-        simulationOnly: true,
-        replayed: !added,
-        ...order
-      };
+    async create(input) {
+      const requestId = requestIdOf(input?.requestId);
+      const payload = JSON.stringify(orderPayload(input));
+      const inserted = reserve.get(requestId, payload);
+      const row = find.get(requestId);
+      if (row.payload !== payload) throw new OrderError(409, '同一个请求编号已经用于另一份订单。');
+      if (!inserted) return reconcile(requestId, row);
+
+      // After reservation only this caller may write. An uncertain outcome permits lookup only.
+      let downstream;
+      try { downstream = await gateway.create(requestId, payload); }
+      catch { return pending(requestId); }
+      return confirm(requestId, row, downstream, false);
+    },
+    async check(value) {
+      const requestId = requestIdOf(value);
+      const row = find.get(requestId);
+      if (!row) throw new OrderError(404, '未找到此模拟订单请求。');
+      return reconcile(requestId, row);
     },
     close() { db.close(); }
   };

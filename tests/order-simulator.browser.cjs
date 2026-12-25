@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
 const { createSimulator } = require('../order-simulator/server.cjs');
 
 (async () => {
-  const server = createSimulator(':memory:').listen(0, '127.0.0.1');
+  const server = createSimulator(':memory:', { loseFirstReceipt: true }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   let browser;
@@ -29,14 +29,15 @@ const { createSimulator } = require('../order-simulator/server.cjs');
     await page.getByText('第 1 行单位应为 CS。').waitFor();
     await unit.selectOption('CS');
 
-    await page.route(origin + '/api/simulated-orders', async route => {
-      const response = await route.fetch();
-      assert.equal(response.status(), 201);
-      assert.equal((await response.json()).orderNumber, 'SIM-000001');
-      await route.abort();
-    }, { times: 1 });
+    const requests = [];
+    page.on('request', req => {
+      if (req.url().startsWith(origin + '/api/simulated-orders')) requests.push(req.method());
+    });
+    const initial = page.waitForResponse(response => response.url() === origin + '/api/simulated-orders');
     await submit.click();
-    await page.getByText('未收到模拟结果。').waitFor();
+    assert.equal((await initial).status(), 202);
+    await page.getByText('已找到模拟订单 SIM-000001 · 5 行 · 草稿').waitFor();
+    assert.deepEqual(requests, ['POST', 'GET']);
 
     await page.reload();
     await page.locator('#cartBtn').click();
@@ -51,10 +52,38 @@ const { createSimulator } = require('../order-simulator/server.cjs');
     await anotherTab.getByText('已找到模拟订单 SIM-000001 · 5 行 · 草稿').waitFor();
 
     await page.locator('#cartRows .qty-input').first().fill('8');
+    await page.route(origin + '/api/simulated-orders', async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 201);
+      assert.equal((await response.json()).orderNumber, 'SIM-000002');
+      await route.abort();
+    }, { times: 1 });
+    requests.length = 0;
     await submit.click();
-    await page.getByText('已创建模拟订单 SIM-000002 · 5 行 · 草稿').waitFor();
+    await page.getByText('已找到模拟订单 SIM-000002 · 5 行 · 草稿').waitFor();
+    assert.deepEqual(requests, ['POST', 'GET']);
+    const statusRequests = origin + '/api/simulated-orders/**';
+    // Hide the existing receipt until the user changes the cart. A changed cart may only check it.
+    await page.locator('#cartRows .qty-input').first().fill('9');
+    await page.route(origin + '/api/simulated-orders', async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 201);
+      await route.abort();
+    }, { times: 1 });
+    await page.route(statusRequests, route => route.abort());
+    await submit.click();
+    await page.getByText('模拟订单结果待核对。').waitFor();
+    await page.unroute(statusRequests);
+    await page.locator('#cartRows .qty-input').first().fill('10');
+    requests.length = 0;
+    await submit.click();
+    await page.getByText('已核对上一张单，当前购物车尚未提交。').waitFor();
+    assert.deepEqual(requests, ['GET']);
+    assert.match(await page.getByText('已找到模拟订单 SIM-000003').innerText(), /5 行/);
+    await submit.click();
+    await page.getByText('已创建模拟订单 SIM-000004 · 5 行 · 草稿').waitFor();
     assert.deepEqual(errors, []);
-    console.log('Chromium passed: cart, unit validation, lost response, retry after reload and across tabs, new order');
+    console.log('Chromium passed: cart, unit validation, downstream timeout, browser response loss, read-only reconciliation');
   } finally {
     if (browser) await browser.close();
     await new Promise(resolve => server.close(resolve));

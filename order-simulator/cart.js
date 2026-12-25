@@ -10,6 +10,7 @@
   const button = demo.querySelector('button');
   const status = demo.querySelector('[role=status]');
   const receiptsKey = 'roxy_simulator_request_ids';
+  const activeKey = 'roxy_simulator_active_request';
 
   function cartOrder() {
     const customer = currentCustomer();
@@ -20,40 +21,89 @@
     };
   }
 
-  async function requestIdFor(snapshot) {
-    // Serialize across tabs so two clicks on the same cart use the same request ID.
+  function prepareRequest(snapshot) {
     return navigator.locks.request(receiptsKey, function () {
+      const active = JSON.parse(localStorage.getItem(activeKey));
+      // A changed cart cannot replace a request whose outcome is still unknown.
+      if (active) return { requestId: active.requestId, sameCart: active.snapshot === snapshot };
       const ids = JSON.parse(localStorage.getItem(receiptsKey) || '{}');
       if (!Object.hasOwn(ids, snapshot)) {
         ids[snapshot] = crypto.randomUUID();
         localStorage.setItem(receiptsKey, JSON.stringify(ids));
       }
-      return ids[snapshot];
+      const requestId = ids[snapshot];
+      localStorage.setItem(activeKey, JSON.stringify({ requestId, snapshot }));
+      return { requestId, sameCart: true };
     });
+  }
+
+  function clearActiveRequest(requestId) {
+    return navigator.locks.request(receiptsKey, function () {
+      const active = JSON.parse(localStorage.getItem(activeKey));
+      if (active?.requestId === requestId) localStorage.removeItem(activeKey);
+    });
+  }
+
+  async function submit(order, requestId) {
+    const response = await fetch('/api/simulated-orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...order, requestId }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (response.status >= 500) return { status: 'PendingVerification' };
+    return response.json();
+  }
+
+  async function checkReceipt(requestId) {
+    status.textContent = '正在核对原订单…';
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 500));
+      try {
+        const response = await fetch('/api/simulated-orders/' + requestId, {
+          signal: AbortSignal.timeout(2000)
+        });
+        if (!response.ok) continue;
+        const result = await response.json();
+        if (result.status !== 'PendingVerification') return result;
+      } catch {
+        // A failed lookup can be repeated without sending another order.
+      }
+    }
+    return { status: 'PendingVerification' };
+  }
+
+  function showResult(result) {
+    if (result.status === 'Draft') {
+      status.textContent = (result.replayed ? '已找到模拟订单 ' : '已创建模拟订单 ') +
+        result.orderNumber + ' · ' + result.lines.length + ' 行 · 草稿';
+    } else if (result.status === 'NeedsReview') {
+      status.textContent = '找到的订单与原请求不一致，需核对。';
+    } else {
+      status.textContent = result.error || '模拟订单结果待核对。再次提交相同购物车可继续查询。';
+    }
   }
 
   button.addEventListener('click', async function () {
     const order = cartOrder();
-    const snapshot = JSON.stringify(order);
     button.disabled = true;
     status.textContent = '正在创建模拟订单…';
     try {
-      const requestId = await requestIdFor(snapshot);
-      const response = await fetch('/api/simulated-orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...order, requestId }),
-        signal: AbortSignal.timeout(10000)
-      });
-      const receipt = await response.json();
-      if (!response.ok) {
-        status.textContent = receipt.error;
-        return;
+      const { requestId, sameCart } = await prepareRequest(JSON.stringify(order));
+      let result = { status: 'PendingVerification' };
+      if (sameCart) {
+        try { result = await submit(order, requestId); } catch {}
       }
-      status.textContent = (receipt.replayed ? '已找到模拟订单 ' : '已创建模拟订单 ') +
-        receipt.orderNumber + ' · ' + receipt.lines.length + ' 行 · 草稿';
+      if (result.status === 'PendingVerification') result = await checkReceipt(requestId);
+      if (result.status === 'Draft' || result.error) await clearActiveRequest(requestId);
+      showResult(result);
+      if (!sameCart) {
+        status.textContent += result.status === 'Draft'
+          ? ' 已核对上一张单，当前购物车尚未提交。'
+          : ' 上一张单仍在核对，当前购物车尚未提交。';
+      }
     } catch {
-      status.textContent = '未收到模拟结果。再次提交相同购物车可查询原结果。';
+      status.textContent = '无法保留此购物车的请求编号，请检查浏览器存储权限。';
     } finally {
       button.disabled = false;
     }

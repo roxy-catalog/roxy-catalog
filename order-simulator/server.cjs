@@ -5,7 +5,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { demoCustomer, demoItems, openOrderStore, OrderError } = require('./orders.cjs');
 
-function createSimulator(database) {
+function createSimulator(database, options) {
   const catalog = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
   const fixtures = JSON.stringify({ demoCustomer, demoItems });
   const html = catalog
@@ -19,7 +19,7 @@ function createSimulator(database) {
     ['/order-seed.js', ['text/javascript; charset=utf-8', readFileSync(join(__dirname, 'seed.js'))]],
     ['/order-cart.js', ['text/javascript; charset=utf-8', readFileSync(join(__dirname, 'cart.js'))]]
   ]);
-  const store = openOrderStore(database);
+  const store = openOrderStore(database, options);
 
   const server = createServer(async (request, response) => {
     response.setHeader('Content-Security-Policy', "connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
@@ -37,12 +37,24 @@ function createSimulator(database) {
       response.writeHead(200, { 'Content-Type': asset[0] }).end(asset[1]);
       return;
     }
-    if (request.method !== 'POST' || pathname !== '/api/simulated-orders') {
+    const apiPath = '/api/simulated-orders';
+    const statusPath = pathname.startsWith(apiPath + '/') ? pathname.slice(apiPath.length + 1) : '';
+    const isStatus = request.method === 'GET' && statusPath;
+    const isSubmission = request.method === 'POST' && pathname === apiPath;
+    if (!isSubmission && !isStatus) {
       response.writeHead(404).end();
       return;
     }
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     try {
+      if (isStatus) {
+        if (['same-site', 'cross-site'].includes(request.headers['sec-fetch-site'])) {
+          throw new OrderError(403, '请求来自其他网站。');
+        }
+        const receipt = await store.check(statusPath);
+        response.writeHead(receipt.status === 'Draft' ? 200 : 202).end(JSON.stringify(receipt));
+        return;
+      }
       if (request.headers.origin !== 'http://' + host) throw new OrderError(403, '请求来自其他网站。');
       if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
         throw new OrderError(415, '请发送 JSON。');
@@ -60,8 +72,9 @@ function createSimulator(database) {
       let input;
       try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
       catch { throw new OrderError(400, '订单 JSON 无效。'); }
-      const receipt = store.create(input);
-      response.writeHead(receipt.replayed ? 200 : 201).end(JSON.stringify(receipt));
+      const receipt = await store.create(input);
+      const status = receipt.status === 'Draft' ? (receipt.replayed ? 200 : 201) : 202;
+      response.writeHead(status).end(JSON.stringify(receipt));
     } catch (error) {
       const status = error instanceof OrderError ? error.status : 500;
       const message = status === 500 ? '模拟服务暂时不可用，请用同一份购物车重试。' : error.message;
@@ -75,7 +88,7 @@ function createSimulator(database) {
 if (require.main === module) {
   const database = process.argv[2] || join(__dirname, 'orders.sqlite');
   const port = process.argv[3] === undefined ? 8765 : Number(process.argv[3]);
-  const server = createSimulator(database);
+  const server = createSimulator(database, { loseFirstReceipt: process.env.ROXY_SIMULATOR_LOSE_FIRST_RECEIPT === '1' });
   server.listen(port, '127.0.0.1', () => console.log('Roxy 模拟下单 http://127.0.0.1:' + server.address().port + '/'));
 }
 
