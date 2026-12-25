@@ -19,6 +19,7 @@ const path = require('node:path');
         <button id="bcPreviewCopy" disabled>Copy</button>
         <button id="bcPreviewCopyCustomer" disabled>Copy Customer</button>
         <p id="bcPreviewCopyStatus"></p>
+        <p id="bcPreviewNextStep"></p>
       </section>
     `);
     await page.evaluate(() => {
@@ -37,14 +38,17 @@ const path = require('node:path');
     const result = JSON.parse(await page.locator('#bcPreviewJson').inputValue());
     assert.equal(result.valid, true);
     assert.equal(result.preview.simulationOnly, true);
+    assert.match(await page.locator('#bcPreviewNextStep').innerText(), /第 1 步/);
     assert.equal(await page.locator('#bcPreviewCopyCustomer').isEnabled(), true);
     await page.locator('#bcPreviewCopyCustomer').click();
     assert.equal(await page.evaluate(() => window.__copied), '100139');
     assert.match(await page.locator('#bcPreviewCopyStatus').innerText(), /已复制客户编号/);
+    assert.match(await page.locator('#bcPreviewNextStep').innerText(), /第 2 步/);
     assert.equal(await page.locator('#bcPreviewCopy').isEnabled(), true);
     await page.locator('#bcPreviewCopy').click();
     assert.equal(await page.evaluate(() => window.__copied), ['Item', '', '105059A', '', 3, 'CS'].join(String.fromCharCode(9)));
     assert.match(await page.locator('#bcPreviewCopyStatus').innerText(), /已复制/);
+    assert.match(await page.locator('#bcPreviewNextStep').innerText(), /第 3 步/);
     await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied'); } } }));
     await page.locator('#bcPreviewCopy').click();
     assert.match(await page.locator('#bcPreviewCopyStatus').innerText(), /手动选择并复制/);
@@ -80,6 +84,7 @@ const path = require('node:path');
     const invalid = JSON.parse(await page.locator('#bcPreviewJson').inputValue());
     assert.equal(invalid.valid, false);
     assert.match(await page.locator('#bcPreviewSummary').innerText(), /请修正/);
+    assert.match(await page.locator('#bcPreviewNextStep').innerText(), /请先修正/);
     assert.equal(invalid.preview.simulationOnly, true);
     assert.equal(await page.locator('#bcPreviewCopy').isDisabled(), true);
     assert.equal(await page.locator('#bcPreviewPaste').inputValue(), '');
