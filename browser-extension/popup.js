@@ -50,3 +50,12 @@ document.getElementById('diagnostic').onclick=async()=>{
     set('已复制不含字段值和网址的页面结构诊断。可将结果发给开发者，用于定位 BC 表单。');
   }catch(e){set('诊断失败：'+e.message)}
 };
+
+document.getElementById('locate').onclick=async()=>{
+  try {
+    const t=await tab();
+    if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
+    const result=await chrome.tabs.sendMessage(t.id,{type:'ROXY_BC_LOCATE',field:'type'});
+    set(result?.ok?'已在 BC 页面高亮 Type 输入框。没有填写或保存数据。':'无法可靠定位：'+(result?.error||'未知错误')+'（候选数：'+(result?.count??'?')+'）');
+  }catch(e){set('定位失败：'+e.message)}
+};
