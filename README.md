@@ -74,8 +74,11 @@ python3 convert_catalog.py catalogmachine.csv --out ./out
 
 ```bash
 node --check bc-order-preview.js
-node --test tests/bc-order-preview.test.cjs
+node --test tests/*.test.cjs
 npm install --no-save --no-package-lock playwright@1.58.2
 npx playwright install chromium
 node tests/bc-order-preview.browser.cjs
+node tests/order-simulator.browser.cjs
 ```
+
+[本地 Sales Order 自动下单模拟](docs/bc-sales-order-simulator.md)包含启动指令与 Sandbox 验收条件。

@@ -1,0 +1,82 @@
+'use strict';
+
+const { createServer } = require('node:http');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { demoCustomer, demoItems, openOrderStore, OrderError } = require('./orders.cjs');
+
+function createSimulator(database) {
+  const catalog = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
+  const fixtures = JSON.stringify({ demoCustomer, demoItems });
+  const html = catalog
+    .replace('<head>', '<head><script id="orderDemoData" type="application/json">' + fixtures +
+      '</script><script src="/order-seed.js"></script>')
+    .replace('</body>', '<script src="/order-cart.js" defer></script></body>');
+  const assets = new Map([
+    ['/', ['text/html; charset=utf-8', html]],
+    ['/index.html', ['text/html; charset=utf-8', html]],
+    ['/bc-order-preview.js', ['text/javascript; charset=utf-8', readFileSync(join(__dirname, '..', 'bc-order-preview.js'))]],
+    ['/order-seed.js', ['text/javascript; charset=utf-8', readFileSync(join(__dirname, 'seed.js'))]],
+    ['/order-cart.js', ['text/javascript; charset=utf-8', readFileSync(join(__dirname, 'cart.js'))]]
+  ]);
+  const store = openOrderStore(database);
+
+  const server = createServer(async (request, response) => {
+    response.setHeader('Content-Security-Policy', "connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const host = '127.0.0.1:' + server.address().port;
+    if (request.headers.host !== host) {
+      response.writeHead(403).end();
+      return;
+    }
+    const pathname = request.url.split('?')[0];
+    const asset = assets.get(pathname);
+    if (request.method === 'GET' && asset) {
+      response.writeHead(200, { 'Content-Type': asset[0] }).end(asset[1]);
+      return;
+    }
+    if (request.method !== 'POST' || pathname !== '/api/simulated-orders') {
+      response.writeHead(404).end();
+      return;
+    }
+    response.setHeader('Content-Type', 'application/json; charset=utf-8');
+    try {
+      if (request.headers.origin !== 'http://' + host) throw new OrderError(403, '请求来自其他网站。');
+      if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
+        throw new OrderError(415, '请发送 JSON。');
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+        size += chunk.length;
+        if (size > 65536) {
+          request.resume();
+          throw new OrderError(413, '订单内容过大。');
+        }
+        chunks.push(chunk);
+      }
+      let input;
+      try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+      catch { throw new OrderError(400, '订单 JSON 无效。'); }
+      const receipt = store.create(input);
+      response.writeHead(receipt.replayed ? 200 : 201).end(JSON.stringify(receipt));
+    } catch (error) {
+      const status = error instanceof OrderError ? error.status : 500;
+      const message = status === 500 ? '模拟服务暂时不可用，请用同一份购物车重试。' : error.message;
+      response.writeHead(status).end(JSON.stringify({ error: message }));
+    }
+  });
+  server.once('close', () => store.close());
+  return server;
+}
+
+if (require.main === module) {
+  const database = process.argv[2] || join(__dirname, 'orders.sqlite');
+  const port = process.argv[3] === undefined ? 8765 : Number(process.argv[3]);
+  const server = createSimulator(database);
+  server.listen(port, '127.0.0.1', () => console.log('Roxy 模拟下单 http://127.0.0.1:' + server.address().port + '/'));
+}
+
+module.exports = { createSimulator };

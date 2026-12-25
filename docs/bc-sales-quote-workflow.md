@@ -20,6 +20,8 @@
 
 ## 验证范围
 
+- 最近一次在 Production 只读查看现有报价单时，行网格显示 **Variant Code** 位于 Description 和 Quantity 之间。使用六列模板前，请核对当前角色和页面的实际列顺序。该次检查没有执行粘贴。
+
 - 用户已在 Production Sales Quote 完成一次五行 TSV 粘贴，确认 SKU、数量和单位匹配。本次使用模拟客户和实际目录 SKU 测试 Catalog。公司页面的入口、权限及导航仍需在已登录会话中只读确认。
 - CI 在 Chromium 运行完整 Catalog 页面，覆盖原购物车导出、五行 TSV、客户号、导航地址和剪贴板拒绝后的选择。外部请求被测试拦截。第三方 CDN 的缓存和可达性独立检查。
 - 该流程停在报价单核对。打开列表与粘贴是两种操作，BC 填写需要用户在获准的环境操作，并可能自动保存。验收时仅用导航做只读检查。Sales Order 粘贴兼容性仍待确认，参见 [Sandbox 验证说明](bc-sales-order-paste-validation.md)。
