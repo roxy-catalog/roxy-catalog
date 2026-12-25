@@ -6,6 +6,7 @@ const path = require('node:path');
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
+    page.setDefaultTimeout(10000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.setContent(`
@@ -54,11 +55,14 @@ const path = require('node:path');
     const fs = require('node:fs');
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
     const fullPage = await browser.newPage();
+    fullPage.setDefaultTimeout(10000);
+    fullPage.setDefaultNavigationTimeout(15000);
     const fullPageErrors = [];
     fullPage.on('pageerror', e => fullPageErrors.push(e.message));
     // Avoid external network or BC access; the script is loaded explicitly below.
     await fullPage.route('**/*', route => route.abort());
-    await fullPage.setContent(html.replace('<script src="bc-order-preview.js" defer></script>', ''), { waitUntil: 'domcontentloaded' });
+    const isolatedHtml = html.replace(/<script\\b[^>]*src=[^>]*><\\/script>/gi, '');
+    await fullPage.setContent(isolatedHtml, { waitUntil: 'domcontentloaded', timeout: 15000 });
     await fullPage.addScriptTag({ path: path.join(__dirname, '..', 'bc-order-preview.js') });
     assert.equal(await fullPage.locator('#bcPreviewBtn').count(), 1);
     await fullPage.evaluate(() => {
