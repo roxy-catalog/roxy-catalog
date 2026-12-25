@@ -10,6 +10,9 @@
 
   function buildPreview(customer, rows) {
     const errors = [];
+    const warnings = [];
+    const shipToCode = String(customer && (customer.shipTo || '') || '').trim();
+    if (!shipToCode) warnings.push('未填写 Ship-to Code；请在 BC 中确认收货地址。');
     const customerNo = String(customer && customer.no || '').trim();
     if (!customerNo) errors.push('请选择有客户编号的客户。');
     if (/[\x09\x0A\x0D]/.test(customerNo)) errors.push('客户编号不能包含换行或制表符。');
@@ -24,10 +27,10 @@
       if (!/^[A-Z]{1,4}$/.test(uom)) errors.push('第 ' + (i + 1) + ' 行单位必须是 1–4 位英文字母。');
       return { lineNo: i + 1, itemNumber: sku, description: String(entry.p && (entry.p.name_en || entry.p.name) || ''), quantity: quantity, unitOfMeasureCode: uom };
     });
-    return { valid: errors.length === 0, errors: errors, preview: {
+    return { valid: errors.length === 0, errors: errors, warnings: warnings, preview: {
       simulationOnly: true, documentType: 'Sales Order', customerNumber: customerNo,
       customerName: String(customer && (customer.name || '') || ''),
-      shipToCode: String(customer && (customer.shipTo || '') || ''),
+      shipToCode: shipToCode,
       lines: lines
     }};
   }
@@ -57,6 +60,7 @@
       summary.textContent = result.valid
         ? '模拟订单校验通过：' + itemCount + ' 行；数量：' + quantitySummary + '。没有创建 BC 订单。'
         : '请修正：' + result.errors.join('；');
+      if (result.warnings.length) summary.textContent += ' 提醒：' + result.warnings.join('；');
       if (details) {
         const p = result.preview;
         const customerLabel = [p.customerNumber, p.customerName].filter(Boolean).join(' · ');
