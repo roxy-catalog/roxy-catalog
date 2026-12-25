@@ -404,3 +404,24 @@ document.getElementById('preflight').onclick=async()=>{
   try{await navigator.clipboard.writeText(json)}catch(_){}
  }catch(e){set('可编辑行预检失败：'+e.message)}
 };
+
+
+// Final read-only readiness gate: cart snapshot + unique BC editable row.
+document.getElementById('workflowpreview').onclick=async()=>{
+ set('正在生成只读订单流程预览…');
+ try{
+  const {cart}=await chrome.storage.session.get('cart');
+  if(!cart?.ok||!Array.isArray(cart.lines)||cart.lines.length===0)
+   throw Error('请先从 Roxy Catalog 读取非空购物车');
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:preflightBcEditableRow});
+  const matches=frames.filter(f=>f.result?.ready);
+  const result={schema:'roxy-bc-workflow-preview-v1',mode:'read_only',
+   ready:matches.length===1,cartRowCount:cart.lines.length,
+   editableFrameCount:matches.length,fieldCount:matches.length===1?4:0,
+   nextStep:'Test field interaction only on a separately authorized non-production quote.',
+   noWritesPerformed:true};
+  set('订单流程预览：\n'+JSON.stringify(result,null,2));
+ }catch(e){set('预览失败：'+e.message)}
+};
