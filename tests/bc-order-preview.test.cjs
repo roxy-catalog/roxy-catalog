@@ -193,7 +193,7 @@ test('selected ship-to code suppresses address warning', () => {
 test('validated preview generates exact six-column BC paste rows', () => {
   const { paste, result } = run({ no: '100139' }, [item('105059A', 3, 'CS'), item('106032A', 2, 'EA')]);
   assert.equal(result.valid, true);
-  assert.equal(paste.value, 'Item\\t\\t105059A\\t\\t3\\tCS\\nItem\\t\\t106032A\\t\\t2\\tEA');
+  assert.equal(paste.value, [['Item', '', '105059A', '', 3, 'CS'].join(String.fromCharCode(9)), ['Item', '', '106032A', '', 2, 'EA'].join(String.fromCharCode(9))].join(String.fromCharCode(10)));
 });
 test('invalid preview cannot expose BC paste rows', () => {
   const { paste, result } = run({ no: '' }, [item()]);
