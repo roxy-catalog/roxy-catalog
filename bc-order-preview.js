@@ -35,6 +35,14 @@
       if (!/^[A-Z]{1,4}$/.test(uom)) errors.push('第 ' + (i + 1) + ' 行单位必须是 1–4 位英文字母。');
       return { lineNo: i + 1, itemNumber: sku, description: String(entry.p && (entry.p.name_en || entry.p.name) || ''), quantity: quantity, unitOfMeasureCode: uom };
     });
+    const seenItems = Object.create(null);
+    lines.forEach(function (line) {
+      const key = line.itemNumber.toUpperCase() + '\\u0000' + line.unitOfMeasureCode;
+      if (line.itemNumber && line.unitOfMeasureCode) {
+        if (seenItems[key]) warnings.push('第 ' + seenItems[key] + ' 行和第 ' + line.lineNo + ' 行的 SKU 与单位相同，请确认是否需要重复下单。');
+        else seenItems[key] = line.lineNo;
+      }
+    });
     return { valid: errors.length === 0, errors: errors, warnings: warnings, preview: {
       simulationOnly: true, documentType: 'Sales Order', customerNumber: customerNo,
       customerName: String(customer && (customer.name || '') || ''),
