@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Roxy → BC</title>
+  <style>
+    body { font: 14px/1.5 system-ui; width: 352px; padding: 12px 16px; color: #172a21; }
+    h1 { font-size: 20px; margin-top: 0; }
+    p { margin: 8px 0; }
+    label { display: block; margin: 8px 0; }
+    button { width: 100%; padding: 9px; margin: 4px 0; border: 0; border-radius: 7px; background: #205b47; color: #fff; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    #stop { background: #a12d2b; }
+    #preview { max-height: 115px; overflow: auto; margin: 4px 0; padding-left: 22px; }
+    #runOutput, #status { white-space: pre-wrap; overflow-wrap: anywhere; }
+    details { margin-top: 12px; }
+    details button, #copy { background: #ecf2ef; color: #172a21; }
+    summary { cursor: pointer; }
+    small { color: #4e5752; }
+    #status { max-height: 220px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>Roxy → BC 报价单</h1>
+  <button id="capture">读取 Catalog 购物车</button>
+  <p id="cartSummary" aria-live="polite"></p>
+  <ul id="preview" aria-label="待填写商品"></ul>
+  <label><input type="checkbox" id="first" checked> 只填购物车第一行</label>
+  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong>Q00000109</strong> 填写上述商品行。BC 可能自动保存。</label>
+  <button id="start" disabled>开始自动填写</button>
+  <button id="stop" hidden>停止填写</button>
+  <p id="runOutput" role="status"></p>
+  <p id="status" role="status"></p>
+
+  <details>
+    <summary>开发者诊断与手动导出</summary>
+    <button id="copy">复制原六列商品文本</button>
+    <button id="inspect">检查 BC 页面</button>
+    <button id="diagnostic">复制匿名页面诊断</button>
+    <button id="columns">复制四列结构诊断</button>
+    <button id="locate">定位四列表头</button>
+    <button id="rowprobe">检查商品行结构</button>
+    <button id="gridprobe">检查网格容器</button>
+    <button id="rowmap">映射商品行的列</button>
+    <button id="editormap">检查编辑控件</button>
+    <button id="preflight">检查可编辑行</button>
+    <label>测试 SKU<input id="lookupvalue" maxlength="40"></label>
+    <small>先手动打开 No. 下拉列表，再运行只读检查。</small>
+    <button id="lookupprobe">检查商品下拉选项</button>
+    <button id="lookupstructure">检查下拉表格结构</button>
+    <button id="lookuprows">检查下拉数据行</button>
+    <button id="lookupmatch">检查 SKU 精确匹配</button>
+  </details>
+  <script src="popup.js"></script>
+  <script src="diagnostics.js"></script>
+</body>
+</html>

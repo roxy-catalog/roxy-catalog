@@ -1,0 +1,51 @@
+name: BC quote workflow tests
+on:
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  preview-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check JS syntax
+        run: node --check bc-order-preview.js
+      - name: Validate extension scripts and manifest
+        run: |
+          node --check browser-extension/catalog.js
+          node --check browser-extension/bc.js
+          node --check browser-extension/fill.js
+          node --check browser-extension/diagnostics.js
+          node --check browser-extension/popup.js
+          node --check browser-extension/background.js
+          node -e "const m=require('./browser-extension/manifest.json'); if(m.manifest_version!==3 || !m.content_scripts?.length) process.exit(1)"
+      - name: Run BC simulation regression tests
+        run: node --test tests/*.test.cjs
+
+  browser-smoke:
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser test runtime
+        run: |
+          npm install --no-save --no-package-lock playwright@1.58.2
+      - name: Run catalog workflow in Chromium
+        run: node tests/bc-order-preview.browser.cjs
+      - name: Run simulated Sales Order checkout in Chromium
+        run: node tests/order-simulator.browser.cjs
+      - name: Run Roxy Cart with the BC API contract double
+        run: node tests/bc-integration.browser.cjs
+      - name: Run packaged Chrome extension and BC grid fixtures
+        run: node tests/bc-extension.browser.cjs

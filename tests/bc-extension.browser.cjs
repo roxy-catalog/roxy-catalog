@@ -1,0 +1,322 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const origin = 'https://businesscentral.dynamics.com';
+const frameUrl = origin + '/test-tenant/Production?page=9300';
+const shellUrl = origin + '/test-tenant/Production?company=Demo%20Company&page=41&bookmark=test';
+const viewUrl = shellUrl + '&mode=View';
+const savedFrameUrl = frameUrl + '&mode=View';
+const extensionScript = path.join(__dirname, '..', 'browser-extension', 'fill.js');
+
+// The lookup and Lines headers are separate tables from their data rows, matching
+// the live control. Validating Quantity makes the previous row read-only.
+function fixture(mode) {
+  const headers = ['Error', 'Type', '', 'No.', 'Description', 'Variant Code', 'Quantity', 'Unit of Measure Code'];
+  return `<!doctype html><main id="quote_form"><h1>Sales Quote</h1><h2>Q00000109</h2>
+    <label for="customer">Customer No.</label><input id="customer" value="100139">
+    <div role="grid" id="lines"><table><thead><tr>${headers.map(x => '<th>' + x + '</th>').join('')}</tr></thead></table>
+    <table><tbody id="rows"></tbody></table></div></main>
+    <script>
+    const mode = ${JSON.stringify(mode)};
+    const rows = document.querySelector('#rows');
+    const existing = mode === 'existing' ? '101001A' : '106102A';
+    let interactions = [];
+    let model = [{ type: 'Item', item: existing, description: 'Existing product', qty: '1', unit: 'CS' }, {}, {}, {}];
+    let active = mode === 'type' ? -1 : 1;
+    let lookup;
+    function render() {
+      rows.replaceChildren();
+      model.forEach((data, i) => {
+        const row = rows.insertRow(); row.setAttribute('role', 'row');
+        ['', 'type', '', 'item', 'description', '', 'qty', 'unit'].forEach((field, index) => {
+          const cell = row.insertCell();
+          if (!field) { if (index === 0) cell.style.width = '10px'; return; }
+          const fallback = field === 'type' && i === active && mode !== 'type' ? 'Item' : '';
+          if (i !== active) {
+            cell.textContent = data[field] || '';
+            cell.style.minWidth = '16px';
+            cell.onclick = () => {
+              if (data.item) throw new Error('existing row targeted');
+              active = i;
+              renderInto(row, data, i);
+              for (const other of rows.rows) if (other !== row) {
+                const oldIndex = other.rowIndex;
+                renderInto(other, model[oldIndex], oldIndex);
+              }
+              row.cells[index].querySelector('input')?.focus();
+            };
+          } else createEditor(cell, field, data, fallback);
+        });
+      });
+    }
+    function renderInto(row, data, i) {
+      ['', 'type', '', 'item', 'description', '', 'qty', 'unit'].forEach((field, index) => {
+        if (!field) return;
+        const cell = row.cells[index];
+        cell.replaceChildren();
+        if (i === active) createEditor(cell, field, data, field === 'type' && mode !== 'type' ? 'Item' : '');
+        else cell.textContent = mode === 'stale display' && i === 1 && field === 'qty' ? '' : data[field] || '';
+      });
+    }
+    function createEditor(cell, field, data, fallback) {
+      const el = document.createElement('input');
+      el.value = data[field] || fallback;
+      el.dataset.field = field;
+      if (field === 'item' || field === 'unit') {
+        el.addEventListener('input', () => {
+          interactions.push(field + ':' + el.value);
+          if (mode !== 'timeout') setTimeout(() => showPicker(el, field, data), 25);
+        });
+      }
+      if (field === 'type') el.onchange = () => { data.type = el.value; };
+      let nativeInput = false;
+      if (field === 'qty') el.oninput = event => {
+        if (event.isTrusted) {
+          nativeInput = true;
+          interactions.push('native:' + el.value);
+        }
+      };
+      if (field === 'qty') el.onchange = () => {
+        interactions.push('qty:' + el.value);
+        if (mode === 'quantity') {
+          el.setAttribute('aria-invalid', 'true');
+          const alert = document.createElement('p');
+          alert.setAttribute('role', 'alert');
+          alert.textContent = 'Quantity exceeds limit';
+          document.body.append(alert);
+        } else if (mode !== 'tab required' && nativeInput) data.qty = el.value;
+      };
+      if (field === 'qty') el.onkeydown = event => {
+        if (mode === 'tab required' && event.key === 'Tab' && event.keyCode === 9 && document.activeElement === el) {
+          interactions.push('tab:' + el.value);
+          data.qty = el.value;
+        }
+      };
+      cell.append(el);
+    }
+    function showPicker(input, field, data) {
+      lookup?.remove();
+      lookup = document.createElement('div'); lookup.setAttribute('role', 'grid');
+      lookup.id = 'lookup'; input.setAttribute('aria-controls', 'lookup');
+      const isItem = field === 'item';
+      const names = isItem ? ['No.', '', 'Description', 'Base Unit of Measure', 'D', 'E', 'F'] : ['Code', 'Description'];
+      lookup.innerHTML = '<table><thead><tr>' + names.map(name => '<th>'+name+'</th>').join('') +
+        '</tr></thead></table><table><tbody></tbody></table>';
+      const items = mode === 'missing' ? [input.value + 'ZZ'] : mode === 'duplicate' ? [input.value, input.value] : [input.value];
+      for (const code of items) {
+        const row = lookup.querySelector('tbody').insertRow(); row.setAttribute('role','row');
+        const button = document.createElement('button'); button.textContent = code;
+        row.insertCell().append(button);
+        for(let i=1;i<names.length;i++) row.insertCell().textContent = i === 2 ? 'New product' : '';
+        button.onclick = () => {
+          interactions.push('selected:' + code);
+          if (mode === 'ignored') return;
+          lookup.remove(); lookup = null;
+          const address = input.closest('tr');
+          setTimeout(() => {
+            if (isItem) {
+              data.item = code; data.description = 'New product'; data.unit = 'CS'; data.type = 'Item';
+              address.querySelector('[data-field=description]').value = data.description;
+              address.querySelector('[data-field=unit]').value = data.unit;
+            } else { data.unit = code; }
+            input.value = code;
+          }, 30);
+        };
+      }
+      document.body.append(lookup);
+    }
+    render();
+    window.readFixture = () => ({ model, interactions });
+    </script>`;
+}
+
+function savedFixture(line) {
+  const fields = ['', 'Item', '', line.item, line.description, '', line.qty, line.unit];
+  return fixture('success').split('<script>')[0]
+    .replace('<label for="customer">Customer No.</label><input id="customer" value="100139">',
+      '<span id="customerlbl">Customer No.</span><span id="customeree">100139</span>')
+    .replace('<tbody id="rows"></tbody>',
+      '<tbody><tr>' + fields.map(value => '<td>' + (value || '') + '</td>').join('') + '</tr></tbody>');
+}
+
+async function packagedExtension(mode, savedQuantity) {
+  const extension = path.dirname(extensionScript);
+  const context = await chromium.launchPersistentContext('', {
+    channel: 'chromium',
+    headless: true,
+    args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension]
+  });
+  try {
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+    const popupUrl = 'chrome-extension://' + new URL(worker.url()).host + '/popup.html';
+    const catalogUrl = 'https://raw.githack.com/roxy-catalog/roxy-catalog/fixture/index.html';
+    const browserPreviewJs = path.join(__dirname, '..', 'bc-order-preview.js');
+    let quoteFrame;
+    if (mode === 'stale display') {
+      // Chrome can start an extension-created tab's first network request
+      // before Playwright attaches. Reserve a blank, already routed target and
+      // let the actual extension navigate and inspect it in the background.
+      const reader = await context.newPage();
+      await reader.goto('about:blank#saved-quote-fixture');
+      await worker.evaluate(async () => {
+        const [readerTab] = (await chrome.tabs.query({})).filter(tab => tab.url === 'about:blank#saved-quote-fixture');
+        chrome.tabs.create = options => {
+          if (options.active !== false || options.windowId !== readerTab.windowId) throw Error('Expected an inactive reader tab');
+          return chrome.tabs.update(readerTab.id, { url: options.url });
+        };
+      });
+    }
+    let reads = 0;
+    await context.route('https://**/*', async route => {
+      const url = route.request().url();
+      if (url === catalogUrl) return route.fulfill({ path: path.join(__dirname, '..', 'index.html'), contentType: 'text/html' });
+      if (url === catalogUrl.replace('index.html', 'bc-order-preview.js')) {
+        return route.fulfill({ path: browserPreviewJs, contentType: 'application/javascript' });
+      }
+      if (url === shellUrl) return route.fulfill({ contentType: 'text/html',
+        body: '<title>Sales Quote - Q00000109 (LIVE)</title><iframe src="' + frameUrl + '" style="width:1100px;height:580px"></iframe>' });
+      if (url === frameUrl) return route.fulfill({ contentType: 'text/html', body: fixture(mode) });
+      if (url === viewUrl) {
+        reads += 1;
+        return route.fulfill({ contentType: 'text/html',
+          body: '<iframe src="' + savedFrameUrl + '" style="width:1100px;height:580px"></iframe>' });
+      }
+      if (url === savedFrameUrl) {
+        const line = await quoteFrame.evaluate(() => window.readFixture().model[1]);
+        assert.equal(line.qty, '2');
+        return route.fulfill({ contentType: 'text/html',
+          body: savedFixture({ ...line, qty: savedQuantity ? line.qty : '' }) });
+      }
+      return route.abort();
+    });
+    await context.addInitScript(({ catalogUrl }) => {
+      if (location.href !== catalogUrl) return;
+      localStorage.setItem('roxy_customers', JSON.stringify({
+        currentId: 'fixture', customers: [{ id: 'fixture', no: '100139', name: 'Mock quote customer' }]
+      }));
+      localStorage.setItem('roxy_quantities', JSON.stringify({ '101103A': 2 }));
+      localStorage.setItem('roxy_units', JSON.stringify({ '101103A': 'PK' }));
+    }, { catalogUrl });
+    const catalog = context.pages()[0];
+    await catalog.goto(catalogUrl);
+    const popup = await context.newPage();
+    await popup.goto(popupUrl);
+    await catalog.bringToFront();
+    await popup.locator('#capture').evaluate(button => button.click());
+    await popup.getByText('101103A × 2 PK').waitFor({ timeout: 5000 }).catch(async error => {
+      console.error('capture status:', await popup.locator('#status').innerText());
+      throw error;
+    });
+    assert.equal(await popup.locator('#start').isDisabled(), true);
+    const quote = await context.newPage();
+    await quote.goto(shellUrl);
+    await quote.bringToFront();
+    quoteFrame = quote.frames().find(item => item.url() === frameUrl);
+    await popup.locator('#inspect').evaluate(button => button.click());
+    await popup.getByText('已识别报价单框架和空白行。此次检查只读。', { exact: false }).waitFor({ timeout: 5000 });
+    const status = await popup.locator('#status').innerText();
+    const report = JSON.parse(status.slice(status.indexOf('{')));
+    assert.equal(report.inspectedFrameCount, 2);
+    assert.equal(report.quoteFrameCount, 1);
+    assert.equal(report.linesFrameCount, 1);
+    assert.equal(report.frames.find(frame => frame.frameId === 0).quote, false);
+    assert.equal(report.frames.find(frame => frame.frameId !== 0).quote, true);
+    assert.doesNotMatch(status, /100139|101103A|https:\/\/|Q00000109/);
+    assert.deepEqual(await quoteFrame.evaluate(() => window.readFixture().interactions), []);
+    await popup.locator('#confirm').evaluate(box => box.click());
+    await popup.locator('#start').evaluate(button => button.click());
+    const resultText = savedQuantity ? '填写完成 · 1/1 行已核对' : 'saved_line_mismatch';
+    await popup.getByText(resultText, { exact: false }).waitFor({ timeout: 25000 }).catch(async error => {
+      console.error('popup status:', await popup.locator('#status').innerText(), await popup.locator('#runOutput').innerText());
+      throw error;
+    });
+    const { model, interactions } = await quoteFrame.evaluate(() => window.readFixture());
+    assert.equal(model[1].qty, '2');
+    assert.equal(model[1].unit, 'PK');
+    assert.ok(interactions.includes('native:2'), 'quantity must fire native input');
+    assert.equal(reads, mode === 'stale display' ? 1 : 0);
+    assert.ok(!context.pages().some(page => page.url() === viewUrl));
+    console.log('PASS packaged MV3: ' + (mode === 'success'
+      ? 'Catalog bridge, popup, background, pinned BC iframe'
+      : savedQuantity ? 'independent saved quantity readback' : 'saved blank quantity stops the run'));
+  } finally { await context.close(); }
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    const scenarios = [
+      ['success', true, undefined, 2],
+      ['type', true, undefined, 1],
+      ['tab required', true, undefined, 1],
+      ['missing', false, 'lookup_no_match', 0],
+      ['duplicate', false, 'lookup_duplicate', 0],
+      ['existing', false, 'existing_item', 0],
+      ['timeout', false, 'lookup_timeout', 0],
+      ['ignored', false, 'selection_unverified', 0],
+      ['quantity', false, 'bc_validation', 0],
+      ['interrupt', false, 'stopped', 0],
+      ['dom changed', false, 'frame_changed', 0]
+    ];
+    for (const [mode, ok, code, completed] of scenarios) {
+      const page = await browser.newPage();
+      try {
+        await page.route('**/*', route => {
+          const url = route.request().url();
+          if (url === shellUrl) return route.fulfill({ contentType: 'text/html', body: '<iframe src="' + frameUrl + '" style="width:1100px;height:580px"></iframe>' });
+          if (url === frameUrl) return route.fulfill({ contentType: 'text/html', body: fixture(mode) });
+          return route.abort();
+        });
+        await page.goto(shellUrl);
+        const frame = page.frames().find(candidate => candidate.url() === frameUrl);
+        await frame.evaluate(() => { window.chrome = { runtime: { onMessage: { addListener() {} } } }; });
+        await frame.addScriptTag({ path: extensionScript });
+        const lines = [{ sku: '101001A', quantity: 2, unit: 'PK' }];
+        if (mode === 'success') lines.push({ sku: '105059A', quantity: 4, unit: 'CS' });
+        const result = await frame.evaluate(async ({ lines, mode }) => {
+          const seen = [];
+          const found = window.roxyQuoteFill.inspect();
+          const run = await window.roxyQuoteFill.fill(lines, '100139', async () => true, progress => {
+            seen.push(progress);
+            if (mode === 'dom changed' && progress.stage === 'unit') {
+              const grid = document.querySelector('#lines');
+              grid.replaceWith(grid.cloneNode(true));
+            }
+          }, () => mode === 'interrupt' && window.readFixture().interactions.includes('item:101001A'),
+          { waitMs: 500, stableMs: 45, pollMs: 10 });
+          const after = window.readFixture();
+          const repeat = mode === 'success' ? await window.roxyQuoteFill.fill(lines, '100139',
+            async () => { throw new Error('repeat must not mutate'); }, () => {}, () => false) : null;
+          return { found, run, seen, after, repeat };
+        }, { lines, mode });
+        assert.equal(result.found.ready, true, mode);
+        assert.equal(result.run.ok, ok, JSON.stringify({ mode, result }));
+        assert.equal(result.run.code, code, mode);
+        assert.equal(result.run.completed, completed, mode);
+        assert.equal(result.after.model[0].qty, '1', mode);
+        assert.equal(result.after.model[0].description, 'Existing product', mode);
+        if (mode === 'success') {
+          assert.deepEqual(result.after.model[1], { type: 'Item', item: '101001A', description: 'New product', qty: '2', unit: 'PK' });
+          assert.deepEqual(result.after.model[2], { type: 'Item', item: '105059A', description: 'New product', qty: '4', unit: 'CS' });
+          assert.ok(result.after.interactions.indexOf('qty:2') < result.after.interactions.indexOf('item:105059A'));
+          assert.equal(result.repeat.code, 'existing_item');
+        }
+        if (['missing', 'duplicate', 'existing', 'timeout', 'interrupt'].includes(mode)) {
+          assert.ok(!result.after.interactions.some(entry => entry.startsWith('selected:')), mode);
+        }
+        if (mode === 'ignored') assert.ok(!result.after.interactions.some(entry => entry.startsWith('qty:')));
+        if (mode === 'tab required') {
+          assert.equal(result.after.model[1].qty, '2');
+          assert.ok(result.after.interactions.includes('tab:2'));
+        }
+        console.log('PASS ' + mode);
+      } finally { await page.close(); }
+    }
+  } finally { await browser.close(); }
+  await packagedExtension('success', true);
+  await packagedExtension('stale display', true);
+  await packagedExtension('stale display', false);
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,0 +1,177 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const vm = require('node:vm');
+const { test } = require('node:test');
+
+const url = 'https://businesscentral.dynamics.com/test-tenant/Production?page=41';
+const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' };
+const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
+const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
+
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true } = {}) {
+  const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
+  const session = { cart: {
+    ok: true, captureId: 'cart-1', customerNumber: '100139', lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
+      { sku: '105059A', quantity: 3, unit: 'PK' }]
+  } };
+  if (sessionReport) session.fillReport = sessionReport;
+  const local = {};
+  const messages = [];
+  const opened = [];
+  const closed = [];
+  let reader;
+  let onMessage;
+  let onActivated;
+  let complete;
+  let focusChange;
+  let focused = initiallyFocused;
+  let started;
+  const dispatched = new Promise(resolve => { started = resolve; });
+  const storage = state => ({
+    async get(key) { return { [key]: structuredClone(state[key]) }; },
+    async set(data) { Object.assign(state, structuredClone(data)); }
+  });
+  const chrome = {
+    runtime: { id: 'extension', getURL: id => 'chrome-extension://extension/' + id,
+      onMessage: { addListener: fn => { onMessage = fn; } } },
+    tabs: {
+      async query() { return [tab]; },
+      async get(id) { return id === tab.id ? tab : reader; },
+      async create(options) {
+        opened.push(options);
+        reader = { ...options, id: 9, status: 'complete' };
+        return reader;
+      },
+      async remove(id) { closed.push(id); },
+      onActivated: { addListener: fn => { onActivated = fn; } },
+      onRemoved: { addListener() {} }, onUpdated: { addListener() {} },
+      sendMessage(id, message, target) {
+        messages.push({ id, message, target });
+        if (message.type === 'ROXY_FILL_CANCEL') return Promise.resolve({ ok: true });
+        if (message.type === 'ROXY_FILL_READ_SAVED') return Promise.resolve({ state: 'verified' });
+        started();
+        return new Promise(resolve => { complete = resolve; });
+      }
+    },
+    windows: { WINDOW_ID_NONE: -1, async get() { return { focused }; },
+      onFocusChanged: { addListener: fn => { focusChange = fn; } } },
+    storage: { session: storage(session), local: storage(local) },
+    scripting: {
+      async executeScript(options) {
+        assert.equal(options.target.allFrames, true);
+        assert.deepEqual([...options.files], ['fill.js']);
+        const documents = options.target.tabId === reader?.id ? ['saved-frame'] : candidates;
+        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1 } }));
+      }
+    }
+  };
+  vm.runInNewContext(script, { chrome, URL, crypto, console, setTimeout: fn => setTimeout(fn, 2) });
+  function send(message, origin = popup) {
+    return new Promise(resolve => {
+      const wait = onMessage(message, origin, resolve);
+      if (wait !== true) resolve(undefined);
+    });
+  }
+  return { send, tab, session, local, messages, opened, closed, dispatched, finish: result => complete(result),
+    activate: data => onActivated(data), focus: windowId => { focused = windowId === tab.windowId; focusChange(windowId); } };
+}
+
+const start = { type: 'ROXY_FILL_START', confirmed: true, first: true, captureId: 'cart-1' };
+const gate = (runId, sku = '101001A') => ({ type: 'ROXY_FILL_GATE', runId, sku });
+
+test('requires explicit confirmation, the authorized Quote, and exactly one frame', async () => {
+  for (const [system, input] of [
+    [harness(), { ...start, confirmed: false }],
+    [harness(), { ...start, captureId: 'stale-cart' }],
+    [harness({ activeUrl: url.replace('Production', 'Unknown') }), start],
+    [harness({ candidates: ['frame1', 'frame2'] }), start]
+  ]) {
+    assert.equal((await system.send(input)).ok, false);
+    assert.equal(system.messages.length, 0);
+  }
+});
+
+test('only the pinned document can write, and a tab switch cancels it', async () => {
+  const system = harness();
+  assert.equal((await system.send(start)).ok, true);
+  assert.equal((await system.send(start)).ok, false, 'a concurrent run must not start');
+  await system.dispatched;
+  const [{ message, target }] = system.messages;
+  assert.equal(target.documentId, 'quote-frame');
+  assert.equal(message.lines.length, 1);
+  assert.equal(await system.send(gate(message.runId), sender('replacement-frame')), undefined);
+  assert.equal((await system.send(gate(message.runId), sender('quote-frame'))).ok, true);
+  assert.deepEqual(system.local.attemptedSkus, ['101001A']);
+  assert.deepEqual(system.session.fillReport.attempted, ['101001A']);
+  system.activate({ tabId: 9, windowId: 3 });
+  assert.equal(system.messages.at(-1).message.type, 'ROXY_FILL_CANCEL');
+  assert.equal((await system.send(gate(message.runId), sender('quote-frame'))).ok, false);
+  system.finish({ ok: false, code: 'stopped', completed: 0 });
+  await system.send({ type: 'ROXY_FILL_STATUS' });
+  assert.equal(system.session.fillReport.state, 'stopped');
+  assert.equal((await system.send(start)).ok, false, 'a touched SKU cannot be replayed after a stop');
+});
+
+test('reopening the popup recovers an orphaned progress report as stopped', async () => {
+  const system = harness({ sessionReport: { state: 'running', completed: 1, total: 2, attempted: ['101001A'] } });
+  await system.send({ type: 'ROXY_FILL_STATUS' });
+  assert.equal(system.session.fillReport.state, 'stopped');
+  assert.deepEqual(system.session.fillReport.attempted, ['101001A']);
+});
+
+
+test('popup focus does not trigger a write before the same quote returns to the foreground', async () => {
+  const system = harness({ initiallyFocused: false });
+  assert.deepEqual({ ...await system.send(start) }, { ok: true, needsFocus: true });
+  assert.equal(system.session.fillReport.stage, 'foreground');
+  assert.equal(system.messages.length, 0);
+  system.focus(-1);
+  system.focus(3);
+  await system.dispatched;
+  assert.equal(system.messages[0].message.type, 'ROXY_FILL_RUN');
+  system.finish({ ok: true, completed: 1 });
+  await system.send({ type: 'ROXY_FILL_STATUS' });
+  assert.equal(system.session.fillReport.state, 'done');
+});
+
+test('changing windows during the focus handoff stops before any BC input', async () => {
+  const system = harness({ initiallyFocused: false });
+  assert.equal((await system.send(start)).needsFocus, true);
+  system.focus(5);
+  for (let retry = 0; system.session.fillReport.state === 'running' && retry < 150; retry += 1) {
+    await new Promise(resolve => setTimeout(resolve, 2));
+  }
+  assert.equal(system.session.fillReport.state, 'stopped');
+  assert.equal(system.messages.some(({ message }) => message.type === 'ROXY_FILL_RUN'), false);
+  assert.deepEqual(system.local, {});
+});
+
+test('reopens only a touched line in an inactive, independently pinned read-only view', async () => {
+  const activeUrl = url + '&company=Demo%20Company&bookmark=item%2B1&mode=Edit';
+  const system = harness({ activeUrl });
+  assert.equal((await system.send(start)).ok, true);
+  await system.dispatched;
+  const { runId } = system.messages[0].message;
+  const read = { type: 'ROXY_FILL_VERIFY_SAVED', runId, sku: '101001A' };
+  assert.equal((await system.send(read, sender('quote-frame'))).state, 'unavailable');
+  assert.equal((await system.send(gate(runId), sender('quote-frame'))).ok, true);
+  assert.equal(await system.send(read, sender('untrusted-frame')), undefined);
+  assert.equal(system.opened.length, 0);
+
+  assert.equal((await system.send(read, sender('quote-frame'))).state, 'verified');
+  assert.deepEqual(system.opened.map(options => ({ ...options })), [
+    { url: url + '&company=Demo%20Company&bookmark=item%2B1&mode=View', windowId: 3, active: false }
+  ]);
+  assert.deepEqual(system.closed, [9]);
+  const readerMessages = system.messages.filter(entry => entry.id === 9);
+  assert.equal(readerMessages.length, 1);
+  assert.equal(readerMessages[0].message.type, 'ROXY_FILL_READ_SAVED');
+  assert.equal(readerMessages[0].target.documentId, 'saved-frame');
+  assert.equal(readerMessages[0].message.line.quantity, 2);
+  assert.equal(readerMessages[0].message.customer, '100139');
+  system.finish({ ok: true, completed: 1 });
+  await system.send({ type: 'ROXY_FILL_STATUS' });
+});

@@ -65,3 +65,26 @@ python3 convert_catalog.py catalogmachine.csv --out ./out
 ```
 
 用新的页面覆盖仓库里的 `index.html`，再 Commit。Pages 一两分钟后自动更新。
+
+## Business Central 报价单测试分支
+
+[Sales Quote 浏览器操作与验收说明](docs/bc-sales-quote-workflow.md) · [独立分支预览](https://raw.githack.com/roxy-catalog/roxy-catalog/feature/bc-order-preview-safe/index.html)
+
+使用 Node.js 22 和 Playwright 1.58.2 运行与 CI 对应的本地检查。
+
+```bash
+node --check bc-order-preview.js
+node --test tests/*.test.cjs
+npm install --no-save --no-package-lock playwright@1.58.2
+npx playwright install chromium
+node tests/bc-order-preview.browser.cjs
+node tests/order-simulator.browser.cjs
+node tests/bc-integration.browser.cjs
+node tests/bc-extension.browser.cjs
+```
+
+[本地 Sales Order 自动下单模拟](docs/bc-sales-order-simulator.md)包含启动指令与 Sandbox 验收条件。
+
+[BC API 接入与正式 Quote 只读验收](docs/bc-api-connection.md)包含 Entra 设置、命令和 Sandbox 购物车入口。
+
+[Roxy → BC 报价单扩展](browser-extension/README.md)提供安装、更新和首次实机验收步骤。

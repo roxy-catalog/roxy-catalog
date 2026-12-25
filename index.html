@@ -131,11 +131,12 @@ body.guest .cats-wrap,body.guest .orderbar,body.guest .panel,body.guest .qty,bod
 .cart-qtyline{display:flex;align-items:center;gap:6px}.cart-qtyline .qty span{display:none}.unit-select{height:44px;min-width:76px;font-size:17px;font-weight:800;border:2px solid #b9c4b9;border-radius:10px;background:#fff;padding:0 6px;cursor:pointer}
 .cart-del{border:0;border-radius:10px;background:#fdecec;color:#a11;padding:10px 14px;font-size:15px;font-weight:800;cursor:pointer;min-height:42px}
 .cart-empty{background:#fff;border-radius:14px;padding:34px 18px;text-align:center;font-size:17px;color:#555;line-height:1.6}
-.cart-foot{flex:0 0 auto;border-top:1px solid #ddd;background:#fff;padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+.cart-foot{flex:0 0 auto;max-height:60dvh;overflow-y:auto;border-top:1px solid #ddd;background:#fff;padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
 .cart-summary{font-size:17px;font-weight:800;line-height:1.45;margin-bottom:8px}
 .cart-summary small{display:block;font-size:14px;color:#8a4b08;font-weight:700}
 .cart-actions{display:flex;gap:8px;flex-wrap:wrap}
-.cart-actions button{flex:1;min-width:140px;border:0;border-radius:12px;padding:12px;font-size:17px;font-weight:800;cursor:pointer;min-height:50px}
+.cart-actions button,.cart-actions a:not([hidden]){flex:1;min-width:140px;border:0;border-radius:12px;padding:12px;font-size:17px;font-weight:800;cursor:pointer;min-height:50px}
+.cart-actions a:not([hidden]){display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
 .cart-actions button:disabled{opacity:.45;cursor:not-allowed}
 #cartExportActions{display:none;margin-top:8px}
 #cartExportActions.open{display:block}
@@ -146,7 +147,7 @@ body.guest .cats-wrap,body.guest .orderbar,body.guest .panel,body.guest .qty,bod
 .more-export .more-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
 #cartExportActions button{min-width:0;padding:10px 8px;font-size:16px;min-height:48px}
 body.cart-open{overflow:hidden}
-@media (max-width:639px){.cart-row img{width:60px;height:60px}.cart-name{font-size:15px}.cart-ctrl .qty button{width:38px}.cart-ctrl .qty input{width:50px}.cart-foot{padding-left:12px;padding-right:12px}.cart-actions button{min-width:100px;font-size:16px}.more-export .more-grid{grid-template-columns:1fr 1fr}}
+@media (max-width:639px){.cart-row img{width:60px;height:60px}.cart-name{font-size:15px}.cart-ctrl .qty button{width:38px}.cart-ctrl .qty input{width:50px}.cart-foot{padding-left:12px;padding-right:12px}.cart-actions button,.cart-actions a:not([hidden]){min-width:100px;font-size:16px}.more-export .more-grid{grid-template-columns:1fr 1fr}}
 
 #scanBtn{white-space:nowrap}
 #scanOverlay{position:fixed;inset:0;z-index:50;background:#111;color:#fff;display:none;flex-direction:column}
@@ -284,6 +285,38 @@ header h1{display:none;}
         <button type="button" class="btn-soft" id="cartNewOrderBtn">新建订单</button>
         <button type="button" class="btn-main" id="cartExportBtn">没问题，导出订单</button>
       </div>
+      <div class="cart-actions"><button type="button" class="btn-soft" id="bcPreviewBtn">准备 BC 报价单</button></div>
+      <section id="bcPreviewPanel" hidden aria-label="BC 报价单预览" style="margin:10px 0;padding:12px;background:#f5f8ef;border:1px solid #b8c9b6;border-radius:10px">
+        <strong>BC Sales Quote 本地预览</strong>
+        <p id="bcPreviewSummary" role="status"></p>
+        <div id="bcPreviewDetails" style="font-size:13px;line-height:1.5"></div>
+        <div class="cart-actions">
+          <button type="button" class="btn-soft" id="bcPreviewCopyCustomer" disabled>复制客户编号</button>
+          <a class="btn-soft" id="bcOpenWorkspace" target="_blank" rel="noopener noreferrer" hidden>打开 BC Sales Quotes ↗</a>
+          <button type="button" class="btn-main" id="bcPreviewCopy" disabled>复制六列商品行</button>
+        </div>
+        <p id="bcPreviewNextStep" style="font-size:12px"></p>
+        <p id="bcPreviewCopyStatus" role="status" style="font-size:12px"></p>
+        <div id="bcCustomerFallback" hidden>
+          <label for="bcCustomerText">手动复制客户编号（Ctrl+C）</label>
+          <input id="bcCustomerText" type="text" readonly>
+        </div>
+        <details>
+          <summary>配置 BC 报价单入口</summary>
+          <form id="bcWorkspaceForm">
+            <label for="bcWorkspaceUrl">公司 BC 网页链接（仅保存于此浏览器）</label>
+            <input id="bcWorkspaceUrl" type="url" autocomplete="off" spellcheck="false" style="width:100%">
+            <button type="submit" class="btn-soft">保存入口</button>
+            <button type="button" class="btn-soft" id="bcWorkspaceClear">清除入口</button>
+            <p id="bcWorkspaceStatus" role="status" style="font-size:12px"></p>
+          </form>
+        </details>
+        <details><summary>BC 粘贴后核对清单</summary><div id="bcPreviewChecklist" style="white-space:pre-wrap;font-size:12px;line-height:1.6"></div></details>
+        <details><summary>查看六列粘贴内容</summary><textarea id="bcPreviewPaste" readonly rows="5" aria-label="BC 六列粘贴内容" style="width:100%;font-family:monospace;font-size:12px"></textarea></details>
+        <details><summary>查看模拟 JSON</summary>
+        <label for="bcPreviewJson">模拟 JSON（仅在本机显示）</label>
+        <textarea id="bcPreviewJson" readonly rows="9" style="width:100%;font-family:monospace;font-size:12px"></textarea></details>
+      </section>
       <div class="cart-actions" id="cartExportActions">
         <div class="export-main"><button type="button" class="btn-main" id="cartCopyPasteMain">复制粘贴文本</button><button type="button" class="btn-main" id="cartGenerateText">生成文本（订单格式）</button></div>
         <details class="more-export"><summary>更多方式</summary><div class="more-grid">
@@ -346,6 +379,7 @@ function saveCustomers(){ localStorage.setItem('roxy_customers', JSON.stringify(
 function currentCustomer(){ return customerStore.customers.find(c=>String(c.id)===String(customerStore.currentId)) || null; }
 function qtyOf(sku){ return Math.max(0, parseInt(quantities[sku]||0,10)||0); }
 function setQty(sku, qty){
+  if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview();
   qty = Math.max(0, Math.min(9999, parseInt(qty,10)||0));
   if(qty>0){ quantities[sku]=qty; selected.add(sku); }
   else { delete quantities[sku]; selected.delete(sku); }
@@ -712,6 +746,7 @@ function buildCategories(){
 // ---- customers ----
 function customerLabel(c){ const name=String(c.name||'').trim(); return name ? ((c.no?c.no+' · ':'') + name) : String(c.no||'（未填号码）'); }
 function renderCustomers(){
+  if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview();
   const sel=document.getElementById('customerSelect');
   sel.innerHTML = '<option value="">请选择客户</option>' + customerStore.customers.map(c=>`<option value="${esc(c.id)}">${esc(customerLabel(c))}</option>`).join('');
   sel.value = customerStore.currentId || '';
@@ -796,6 +831,21 @@ function pasteCheckText(rows){
   lines.push(isPublicMode()?'粘完对照 BC：行数、每行数量和单位与清单一致。':'粘完对照 BC：行数、每行数量和单位与清单一致、总价。');
   return lines.join('\n');
 }
+// Extension handoff: read-only, on explicit request. No BC writes or credentials.
+document.addEventListener('roxy-bc-extension-request', () => {
+  let detail;
+  try {
+    const v=validateExport();
+    if (!v) detail={ok:false,error:'购物车尚未满足导出条件'};
+    else detail={
+      ok:true,
+      customerNumber:String(v.cur.no||'').trim(),
+      lines:v.rows.map(({p,qty,unit})=>({sku:String(p.sku),quantity:Number(qty),unit:String(unit||unitOf(p.sku))})),
+      tsv:orderPasteText(v.rows)
+    };
+  } catch(e) { detail={ok:false,error:'无法读取当前购物车'}; }
+  document.dispatchEvent(new CustomEvent('roxy-bc-extension-response',{detail}));
+});
 function showExportPreview(text){ const ta=document.getElementById('exportPreview'); ta.value=text; document.getElementById('exportPanel').style.display='block'; }
 async function doCopyOrderPaste(){
   const v=validateExport(); if(!v) return;
@@ -903,6 +953,7 @@ function renderCartCustomer(){
     + (cur.shipTo ? '<br>Ship-to Code：' + esc(cur.shipTo) : '<br>Ship-to Code：<span class="warn">未填</span>');
 }
 function renderCart(){
+  if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview();
   renderCartCustomer();
   const wrap=document.getElementById('cartRows');
   const rows=orderRows();
@@ -972,7 +1023,7 @@ function initCart(){
     if(del){ setQty(del.getAttribute('data-del'), 0); renderCart(); return; }
     if(handleQtyClick(e)) renderCart();
   });
-  rowsEl.addEventListener('change', e=>{ const sel=e.target.closest('.unit-select'); if(!sel) return; units[sel.getAttribute('data-unit-sku')]=sel.value; saveOrderState(); updateCartSummary(); });
+  rowsEl.addEventListener('change', e=>{ const sel=e.target.closest('.unit-select'); if(!sel) return; units[sel.getAttribute('data-unit-sku')]=sel.value; if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview(); saveOrderState(); updateCartSummary(); });
   rowsEl.addEventListener('input', e=>{
     const input=e.target.closest('.qty-input'); if(!input) return;
     const sku=input.closest('.qty').getAttribute('data-sku');
@@ -1207,5 +1258,6 @@ document.getElementById('scanQtyPlus').addEventListener('click',()=>adjustScanQt
 document.getElementById('scanQtyInput').addEventListener('change',e=>setScanQty(parseInt(e.target.value,10)||0));
 
 </script>
+<script src="bc-order-preview.js" defer></script>
 </body>
 </html>
