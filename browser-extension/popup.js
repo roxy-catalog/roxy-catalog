@@ -575,3 +575,38 @@ document.getElementById('lookuprows').onclick=async()=>{
   set(JSON.stringify({schema:'roxy-bc-lookup-row-frames-v3',frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
  }catch(e){set('商品行结构检查失败：'+e.message)}
 };
+
+
+// Exact item-number matching within BC's separate lookup grid; never clicks.
+function matchBcLookupItem(expected){
+ if(!(document.body?.innerText||'').includes('Q00000109'))return {ok:false,reason:'quote_not_visible'};
+ const norm=s=>String(s||'').trim().toUpperCase();
+ const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+ const headers=[...document.querySelectorAll('table')].filter(visible).filter(t=>{
+  const hs=[...t.querySelectorAll('th')].map(h=>norm(h.textContent));
+  return hs.length===7&&hs.some(h=>h==='NO.')&&hs.some(h=>h.includes('DESCRIPTION'))&&hs.some(h=>h.includes('BASE UNIT OF MEASURE'));
+ });
+ if(headers.length!==1)return {ok:false,reason:'lookup_header_not_unique',headerCount:headers.length};
+ const grid=headers[0].closest('[role="grid"]');
+ if(!grid)return {ok:false,reason:'lookup_grid_missing'};
+ const hs=[...headers[0].querySelectorAll('th')];
+ const noIndex=hs.find(h=>norm(h.textContent)==='NO.')?.cellIndex;
+ if(!Number.isInteger(noIndex))return {ok:false,reason:'item_column_missing'};
+ const rows=[...grid.querySelectorAll('[role="row"]')].filter(r=>!headers[0].contains(r));
+ const data=rows.map(r=>({r,cells:[...r.querySelectorAll('td')].filter(c=>c.closest('[role="row"]')===r)})).filter(x=>x.cells.length===7&&visible(x.r));
+ const matches=data.filter(x=>norm(x.cells.find(c=>c.cellIndex===noIndex)?.textContent)===norm(expected));
+ return {ok:true,schema:'roxy-bc-lookup-exact-match-v4',mode:'read_only',
+  dataRowCount:data.length,matchCount:matches.length,uniqueMatch:matches.length===1,
+  matchCellIndex:noIndex,matchClickableCount:matches.length===1?matches[0].cells[noIndex]?.querySelectorAll('a,button,[role="button"],[tabindex]').length:0,
+  note:'Only requested item number compared locally. No other product values exported. No click, focus, input or save.'};
+}
+document.getElementById('lookupmatch').onclick=async()=>{
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC 报价单');
+  const expected=document.getElementById('lookupvalue').value.trim();
+  if(!/^[A-Za-z0-9._-]{1,40}$/.test(expected))throw Error('请输入有效商品编号');
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:matchBcLookupItem,args:[expected]});
+  set(JSON.stringify({schema:'roxy-bc-lookup-exact-match-frames-v4',frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
+ }catch(e){set('精确匹配检查失败：'+e.message)}
+};
