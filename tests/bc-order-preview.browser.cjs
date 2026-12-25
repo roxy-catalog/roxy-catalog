@@ -128,6 +128,25 @@ const path = require('node:path');
     assert.equal(await page.locator('#bcPreviewCopy').isDisabled(), true);
     assert.equal(await page.locator('#bcPreviewPaste').inputValue(), '');
     assert.equal(await page.locator('#bcPreviewCopyStatus').innerText(), '');
+    // A pending customer-number copy must also stay invalid after a cart/customer change.
+    await page.evaluate(() => {
+      window.currentCustomer = () => ({ no: '100139', name: 'Browser Test' });
+      window.orderRows = () => [{ p: { sku: '105059A' }, qty: 1, unit: 'CS' }];
+    });
+    await page.locator('#bcPreviewBtn').click();
+    await page.evaluate(() => {
+      window.__releaseCustomerCopy = null;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: () => new Promise(resolve => { window.__releaseCustomerCopy = resolve; })
+      } });
+    });
+    await page.locator('#bcPreviewCopyCustomer').click({ noWaitAfter: true });
+    await page.waitForFunction(() => typeof window.__releaseCustomerCopy === 'function');
+    await page.evaluate(() => window.roxyInvalidateBcPreview());
+    await page.evaluate(() => window.__releaseCustomerCopy());
+    assert.equal(await page.locator('#bcPreviewCopyCustomer').isDisabled(), true);
+    assert.equal(await page.locator('#bcPreviewCopyStatus').innerText(), '');
+    assert.match(await page.locator('#bcPreviewNextStep').innerText(), /操作顺序/);
     // Load the real catalog HTML, not only the isolated fixture.
     const fs = require('node:fs');
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
