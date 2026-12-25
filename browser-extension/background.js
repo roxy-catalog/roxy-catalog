@@ -17,8 +17,8 @@ function authorizedTab(tab) {
   if (!tab?.url || !tab.active) return false;
   const url = new URL(tab.url);
   return url.origin === 'https://businesscentral.dynamics.com' &&
-    /\/Production\/?$/i.test(url.pathname) && url.searchParams.get('page') === '41' &&
-    /^Sales Quote\s*[-–—]\s*Q00000109(?:\s|$)/i.test(tab.title || '');
+    /\/Production\/?$/i.test(url.pathname) && url.searchParams.get('page') === '41';
+  // Exact quote identity comes from the pinned BC document's read-only probe.
 }
 
 function normalize(cart, first) {
@@ -39,10 +39,36 @@ async function saveReport(patch) {
   await chrome.storage.session.set({ fillReport: active.report });
 }
 
-async function runnable() {
-  const tab = await chrome.tabs.get(active.tabId);
-  return !active.cancelled && tab.url === active.url && authorizedTab(tab) &&
-    (await chrome.windows.get(tab.windowId)).focused;
+async function foreground(run) {
+  const tab = await chrome.tabs.get(run.tabId);
+  if (active !== run || run.cancelled || tab.url !== run.url || !authorizedTab(tab)) {
+    throw Error(run.reason || 'BC 标签页已切换或导航。');
+  }
+  const windowInfo = await chrome.windows.get(run.windowId);
+  return active === run && !run.cancelled && windowInfo.focused;
+}
+
+async function waitForForeground(run) {
+  // The action popup can itself own focus. Closing it lets Chrome return focus
+  // to BC without treating the handoff as permission to write in the background.
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    if (await foreground(run)) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw Error(run.reason || 'BC 窗口没有回到前台，尚未填写。请切到 BC 后重试。');
+}
+
+async function launch(run, cartCustomer) {
+  try {
+    await waitForForeground(run);
+    run.waitingForFocus = false;
+    const result = await chrome.tabs.sendMessage(run.tabId, {
+      type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: cartCustomer
+    }, { documentId: run.documentId });
+    await ordered(() => finish(run, result || { ok: false, error: '框架未返回结果。' }));
+  } catch (error) {
+    await ordered(() => finish(run, { ok: false, code: 'stopped', error: run.reason || error.message }));
+  }
 }
 
 async function prepare(message) {
@@ -52,9 +78,7 @@ async function prepare(message) {
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('购物车预览已变化。请重新读取并确认。');
   const lines = normalize(cart, message.first === true);
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!authorizedTab(tab) || !(await chrome.windows.get(tab.windowId)).focused) {
-    throw Error('请打开生产环境 Sales Quote Q00000109，并把 BC 窗口置于前台。');
-  }
+  if (!authorizedTab(tab)) throw Error('请在当前 Chrome 标签页打开生产环境 Sales Quote Q00000109。');
   const { attemptedSkus = [] } = await chrome.storage.local.get('attemptedSkus');
   const blocked = lines.find(line => attemptedSkus.includes(line.sku));
   if (blocked) throw Error('SKU ' + blocked.sku + ' 之前已尝试。请在 BC 核对该行，扩展不会重写或补单。');
@@ -65,16 +89,17 @@ async function prepare(message) {
     throw Error('找不到唯一的报价单 Lines 网格及空白行。请检查诊断或 BC 的编辑状态。');
   }
   active = { id: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId, url: tab.url,
-    documentId: candidates[0].documentId, lines, touched: new Set(), cancelled: false };
+    documentId: candidates[0].documentId, lines, touched: new Set(), cancelled: false, waitingForFocus: true };
   const run = active;
   try {
-    await saveReport({ state: 'running', quote, total: lines.length, completed: 0, stage: 'preflight' });
-    if (!await runnable()) throw Error('BC 标签页在启动前发生变化。');
+    const needsFocus = !await foreground(run);
+    await saveReport({ state: 'running', quote, total: lines.length, completed: 0,
+      stage: needsFocus ? 'foreground' : 'preflight' });
+    return { run, cartCustomer: cart.customerNumber, needsFocus };
   } catch (error) {
     await finish(run, { ok: false, error: error.message });
     throw error;
   }
-  return { run, cartCustomer: cart.customerNumber };
 }
 
 async function finish(run, result) {
@@ -98,7 +123,9 @@ chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   if (active && windowId === active.windowId && tabId !== active.tabId) cancel('已切换标签页。');
 });
 chrome.windows.onFocusChanged.addListener(windowId => {
-  if (active && windowId !== active.windowId) cancel('BC 窗口离开前台。');
+  if (!active || windowId === active.windowId) return;
+  if (active.waitingForFocus && windowId === chrome.windows.WINDOW_ID_NONE) return;
+  cancel('BC 窗口离开前台。');
 });
 chrome.tabs.onRemoved.addListener(tabId => {
   if (active?.tabId === tabId) cancel('BC 标签页已关闭。');
@@ -112,15 +139,9 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const type = message?.type;
   if (extensionPopup(sender) && type === 'ROXY_FILL_START') {
-    ordered(() => prepare(message)).then(({ run, cartCustomer }) => {
-      // Let the targeted content script own the run. The popup may close without losing the report.
-      const task = chrome.tabs.sendMessage(run.tabId, {
-        type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: cartCustomer
-      }, { documentId: run.documentId });
-      task.then(result => ordered(() => finish(run, result || { ok: false, error: '框架未返回结果。' })),
-        () => ordered(() => finish(run, { ok: false, code: 'stopped',
-          error: run.reason || 'BC 框架已切换或卸载。请核对已尝试行。' }))).catch(console.error);
-      respond({ ok: true });
+    ordered(() => prepare(message)).then(({ run, cartCustomer, needsFocus }) => {
+      respond({ ok: true, needsFocus });
+      launch(run, cartCustomer).catch(console.error);
     }, error => respond({ ok: false, error: error.message }));
     return true;
   }
@@ -147,7 +168,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       await saveReport(message.progress);
       return { ok: !active.cancelled };
     }
-    if (type !== 'ROXY_FILL_GATE' || !await runnable()) return { ok: false };
+    if (type !== 'ROXY_FILL_GATE' || active.waitingForFocus || !await foreground(active)) return { ok: false };
     if (message.sku && !active.touched.has(message.sku)) {
       if (!active.lines.some(line => line.sku === message.sku)) return { ok: false };
       const { attemptedSkus = [] } = await chrome.storage.local.get('attemptedSkus');

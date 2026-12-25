@@ -11,7 +11,7 @@ const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' 
 const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
 const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
 
-function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport } = {}) {
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true } = {}) {
   const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
   const session = { cart: {
     ok: true, captureId: 'cart-1', customerNumber: '100139', lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
@@ -23,6 +23,10 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport 
   let onMessage;
   let onActivated;
   let complete;
+  let focusChange;
+  let focused = initiallyFocused;
+  let started;
+  const dispatched = new Promise(resolve => { started = resolve; });
   const storage = state => ({
     async get(key) { return { [key]: structuredClone(state[key]) }; },
     async set(data) { Object.assign(state, structuredClone(data)); }
@@ -37,10 +41,12 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport 
       sendMessage(id, message, target) {
         messages.push({ id, message, target });
         if (message.type === 'ROXY_FILL_CANCEL') return Promise.resolve({ ok: true });
+        started();
         return new Promise(resolve => { complete = resolve; });
       }
     },
-    windows: { async get() { return { focused: true }; }, onFocusChanged: { addListener() {} } },
+    windows: { WINDOW_ID_NONE: -1, async get() { return { focused }; },
+      onFocusChanged: { addListener: fn => { focusChange = fn; } } },
     storage: { session: storage(session), local: storage(local) },
     scripting: {
       async executeScript(options) {
@@ -50,14 +56,15 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport 
       }
     }
   };
-  vm.runInNewContext(script, { chrome, URL, crypto, console });
+  vm.runInNewContext(script, { chrome, URL, crypto, console, setTimeout: fn => setTimeout(fn, 2) });
   function send(message, origin = popup) {
     return new Promise(resolve => {
       const wait = onMessage(message, origin, resolve);
       if (wait !== true) resolve(undefined);
     });
   }
-  return { send, tab, session, local, messages, finish: result => complete(result), activate: data => onActivated(data) };
+  return { send, tab, session, local, messages, dispatched, finish: result => complete(result),
+    activate: data => onActivated(data), focus: windowId => { focused = windowId === tab.windowId; focusChange(windowId); } };
 }
 
 const start = { type: 'ROXY_FILL_START', confirmed: true, first: true, captureId: 'cart-1' };
@@ -79,6 +86,7 @@ test('only the pinned document can write, and a tab switch cancels it', async ()
   const system = harness();
   assert.equal((await system.send(start)).ok, true);
   assert.equal((await system.send(start)).ok, false, 'a concurrent run must not start');
+  await system.dispatched;
   const [{ message, target }] = system.messages;
   assert.equal(target.documentId, 'quote-frame');
   assert.equal(message.lines.length, 1);
@@ -100,4 +108,31 @@ test('reopening the popup recovers an orphaned progress report as stopped', asyn
   await system.send({ type: 'ROXY_FILL_STATUS' });
   assert.equal(system.session.fillReport.state, 'stopped');
   assert.deepEqual(system.session.fillReport.attempted, ['101001A']);
+});
+
+
+test('popup focus does not trigger a write before the same quote returns to the foreground', async () => {
+  const system = harness({ initiallyFocused: false });
+  assert.deepEqual({ ...await system.send(start) }, { ok: true, needsFocus: true });
+  assert.equal(system.session.fillReport.stage, 'foreground');
+  assert.equal(system.messages.length, 0);
+  system.focus(-1);
+  system.focus(3);
+  await system.dispatched;
+  assert.equal(system.messages[0].message.type, 'ROXY_FILL_RUN');
+  system.finish({ ok: true, completed: 1 });
+  await system.send({ type: 'ROXY_FILL_STATUS' });
+  assert.equal(system.session.fillReport.state, 'done');
+});
+
+test('changing windows during the focus handoff stops before any BC input', async () => {
+  const system = harness({ initiallyFocused: false });
+  assert.equal((await system.send(start)).needsFocus, true);
+  system.focus(5);
+  for (let retry = 0; system.session.fillReport.state === 'running' && retry < 150; retry += 1) {
+    await new Promise(resolve => setTimeout(resolve, 2));
+  }
+  assert.equal(system.session.fillReport.state, 'stopped');
+  assert.equal(system.messages.some(({ message }) => message.type === 'ROXY_FILL_RUN'), false);
+  assert.deepEqual(system.local, {});
 });
