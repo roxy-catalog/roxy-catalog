@@ -541,3 +541,37 @@ document.getElementById('lookupstructure').onclick=async()=>{
   set(JSON.stringify({schema:'roxy-bc-lookup-structure-frames-v2',frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
  }catch(e){set('下拉结构检查失败：'+e.message)}
 };
+
+
+// Inspect lookup row structure beneath the independently rendered 7-column header.
+function inspectBcLookupRows(){
+ if(!(document.body?.innerText||'').includes('Q00000109'))return {ok:false,reason:'quote_not_visible'};
+ const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+ const tables=[...document.querySelectorAll('table')].filter(visible);
+ const norm=s=>String(s||'').trim().toLowerCase().replace(/\\s+/g,' ');
+ const matches=tables.filter(t=>{
+  const hs=[...t.querySelectorAll('th')].map(h=>norm(h.textContent));
+  return hs.length===7&&hs.some(h=>h==='no.')&&hs.some(h=>h.includes('description'))&&hs.some(h=>h.includes('base unit of measure'));
+ });
+ return {ok:true,schema:'roxy-bc-lookup-rows-v3',mode:'read_only',headerTableCount:matches.length,
+  candidates:matches.slice(0,3).map(t=>{
+   const ancestors=[];let n=t;
+   for(let depth=0;n&&depth<5;depth++,n=n.parentElement){
+    const rows=[...n.querySelectorAll('[role="row"]')];
+    ancestors.push({depth,tag:n.tagName.toLowerCase(),role:n.getAttribute('role'),
+     rowCount:rows.length,rowCellCounts:rows.slice(0,8).map(r=>r.querySelectorAll('td').length),
+     tableCount:n.querySelectorAll('table').length,
+     clickableCount:n.querySelectorAll('a,button,[role="button"],[tabindex]').length});
+   }
+   return {ancestors};
+  }),
+  note:'Structural counts only. No product text or values exported. No clicks or changes.'};
+}
+document.getElementById('lookuprows').onclick=async()=>{
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC 报价单');
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:inspectBcLookupRows});
+  set(JSON.stringify({schema:'roxy-bc-lookup-row-frames-v3',frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
+ }catch(e){set('商品行结构检查失败：'+e.message)}
+};
