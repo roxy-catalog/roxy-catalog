@@ -61,7 +61,9 @@ const path = require('node:path');
     fullPage.on('pageerror', e => fullPageErrors.push(e.message));
     // Avoid external network or BC access; the script is loaded explicitly below.
     await fullPage.route('**/*', route => route.abort());
-    const isolatedHtml = html.replace('<script src="bc-order-preview.js" defer></script>', '');
+    // Keep the actual page markup but remove all executable scripts from this integration fixture.
+    // The production inline script is large and may perform unrelated startup work.
+    const isolatedHtml = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
     await fullPage.setContent(isolatedHtml, { waitUntil: 'domcontentloaded', timeout: 15000 });
     await fullPage.addScriptTag({ path: path.join(__dirname, '..', 'bc-order-preview.js') });
     assert.equal(await fullPage.locator('#bcPreviewBtn').count(), 1);
