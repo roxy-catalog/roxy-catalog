@@ -71,14 +71,72 @@ document.getElementById('locate').onclick=async()=>{
   }catch(e){set('定位失败：'+e.message)}
 };
 
-// Copy only allowlisted structural metadata; no BC cell content or values.
+// Run a self-contained read-only probe in each permitted frame. No values, URLs or page text exported.
+function probeBcFrame() {
+  const norm = v => String(v || '').replace(/\\s+/g,' ').trim().toLowerCase();
+  const patterns = {
+    type: /^(type|类型)$/,
+    item: /^(no\\.?|number|item\\s*(no\\.?|number)|商品编号)$/,
+    quantity: /^(quantity|qty\\.?|数量)$/,
+    unit: /^(unit\\s*of\\s*measure(?:\\s*code)?|uom|单位)$/
+  };
+  const isVisible = el => {
+    const r=el.getBoundingClientRect(),st=getComputedStyle(el);
+    return r.width>0 && r.height>0 && st.display!=='none' && st.visibility!=='hidden';
+  };
+  const roots=[];
+  const visited=new Set();
+  function visit(root,depth) {
+    if(!root || visited.has(root) || depth>5)return;
+    visited.add(root);roots.push(root);
+    for(const el of root.querySelectorAll('*'))if(el.shadowRoot)visit(el.shadowRoot,depth+1);
+  }
+  visit(document,0);
+  const selectors='th,[role="columnheader"],[role="gridcell"],[role="cell"],input,textarea,[role="textbox"],[role="combobox"]';
+  const els=roots.flatMap(root=>[...root.querySelectorAll(selectors)]).filter(isVisible);
+  const headers=els.filter(el=>el.matches('th,[role="columnheader"]'));
+  const editors=els.filter(el=>el.matches('input,textarea,[role="textbox"],[role="combobox"]'));
+  const columns={};
+  for(const [key,pattern] of Object.entries(patterns)) {
+    const matched=headers.filter(el=>pattern.test(norm(el.getAttribute('aria-label')||el.textContent)));
+    const edit=editors.filter(el=>pattern.test(norm(el.getAttribute('aria-label')||el.getAttribute('title')||el.getAttribute('placeholder'))));
+    columns[key]={
+      headerCount:matched.length,
+      headers:matched.slice(0,8).map(el=>({
+        tag:el.tagName.toLowerCase(),
+        role:el.getAttribute('role')||'',
+        ariaColIndex:el.getAttribute('aria-colindex')||'',
+        cellIndex:Number.isInteger(el.cellIndex)?el.cellIndex:null
+      })),
+      editorCount:edit.length
+    };
+  }
+  return {
+    columns,
+    tableCount:roots.reduce((n,r)=>n+r.querySelectorAll('table').length,0),
+    gridCount:roots.reduce((n,r)=>n+r.querySelectorAll('[role="grid"],[role="treegrid"]').length,0),
+    iframeCount:roots.reduce((n,r)=>n+r.querySelectorAll('iframe').length,0),
+    shadowRootCount:roots.length-1,
+    visibleHeaderCount:headers.length,
+    visibleEditorCount:editors.length,
+    visibleCellCount:els.filter(el=>el.matches('[role="gridcell"],[role="cell"]')).length
+  };
+}
 document.getElementById('columns').onclick=async()=>{
   try {
     const t=await tab();
     if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
-    const r=await sendBcMessage(t,{type:'ROXY_BC_COLUMNS'});
-    if(!r?.ok)throw Error(r?.error||'诊断失败');
-    await navigator.clipboard.writeText(JSON.stringify(r,null,2));
-    set('已复制 Type、No.、Quantity、Unit of Measure 的匿名结构诊断。请粘贴到聊天中。');
+    const frames=await chrome.scripting.executeScript({
+      target:{tabId:t.id,allFrames:true},
+      func:probeBcFrame
+    });
+    const safe={
+      ok:true,schema:'roxy-bc-column-structure-v3',mode:'read_only',
+      inspectedFrameCount:frames.length,
+      frames:frames.map(({frameId,result})=>({frameId,...result})),
+      note:'每个可访问框架单独诊断。未导出网址、字段值、客户或商品信息；跨域框架可能无法访问。'
+    };
+    await navigator.clipboard.writeText(JSON.stringify(safe,null,2));
+    set('已复制 '+frames.length+' 个可访问框架的匿名结构诊断。请粘贴到聊天中。');
   }catch(e){set('列结构诊断失败：'+e.message)}
 };
