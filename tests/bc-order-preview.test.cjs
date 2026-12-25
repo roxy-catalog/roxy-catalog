@@ -60,3 +60,12 @@ test('CS unit and ship-to code are preserved in preview', () => {
   assert.equal(result.preview.shipToCode, 'STORE01');
   assert.equal(result.preview.lines[0].unitOfMeasureCode, 'CS');
 });
+
+test('index.html wires the preview and retains six-column BC paste export', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  for (const id of ['bcPreviewBtn', 'bcPreviewPanel', 'bcPreviewJson', 'cartCopyPasteMain']) {
+    assert.ok(html.includes('id="' + id + '"'), 'missing ' + id);
+  }
+  assert.ok(html.includes('<script src="bc-order-preview.js" defer></script>'));
+  assert.ok(html.includes("['Item','',p.sku,'',qty,unit||unitOf(p.sku)].join('\\t')"), 'six-column paste export changed');
+});
