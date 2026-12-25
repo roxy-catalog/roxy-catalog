@@ -200,3 +200,44 @@ document.getElementById('locate').onclick=async()=>{
     try{await navigator.clipboard.writeText(JSON.stringify(result,null,2))}catch(_){}
   }catch(e){set('定位失败：'+e.message)}
 };
+
+
+// Read-only structural inspection. No cell values, focus, clicks or edits.
+function probeBcLineRows(){
+  const tables=[...document.querySelectorAll('table')];
+  const table=tables[4];
+  if(!table)return {found:false,tableCount:tables.length};
+  const headers=[...table.querySelectorAll('th')];
+  const expected={type:2,item:4,quantity:8,unit:9};
+  const labels={type:'type',item:'no.',quantity:'quantity',unit:'unit of measure code'};
+  const norm=x=>String(x||'').trim().toLowerCase().replace(/\s+/g,' ');
+  const verified=Object.entries(expected).every(([k,i])=>headers.some(h=>h.cellIndex===i&&norm(h.getAttribute('aria-label')||h.textContent)===labels[k]));
+  if(!verified)return {found:false,reason:'headers_not_verified',tableCount:tables.length};
+  const describe=e=>({tag:e.tagName.toLowerCase(),role:e.getAttribute('role')||null,
+    cellIndex:Number.isInteger(e.cellIndex)?e.cellIndex:null,
+    childCount:e.children.length,
+    editorCount:e.querySelectorAll('input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"]').length});
+  const rows=[...table.querySelectorAll('tr,[role="row"]')].filter(e=>e.closest('table')===table);
+  const summary=rows.slice(0,8).map((row,i)=>{
+    const cells=[...row.querySelectorAll('td,[role="gridcell"],[role="cell"]')].filter(e=>e.closest('tr,[role="row"]')===row);
+    return {rowIndex:i,role:row.getAttribute('role')||null,cellCount:cells.length,
+      cells:cells.slice(0,15).map(describe)};
+  });
+  const td=[...table.querySelectorAll('td')].filter(e=>e.closest('table')===table);
+  const roles=[...table.querySelectorAll('[role="row"],[role="gridcell"],[role="cell"]')].filter(e=>e.closest('table')===table);
+  const editors=[...table.querySelectorAll('input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"]')].filter(e=>e.closest('table')===table);
+  return {found:true,tableIndex:4,headerCount:headers.length,rowCount:rows.length,tdCount:td.length,
+    roleCellCount:roles.length,editorCount:editors.length,rows:summary,readOnly:true};
+}
+document.getElementById('rowprobe').onclick=async()=>{
+  set('正在检查 Lines 商品行结构（只读）…');
+  try{
+    const t=await tab();
+    if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
+    const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:probeBcLineRows});
+    const result={schema:'roxy-bc-row-structure-v1',mode:'read_only',frames:frames.map(f=>({frameId:f.frameId,...f.result}))};
+    const json=JSON.stringify(result,null,2);
+    set('商品行结构诊断：\n'+json);
+    try{await navigator.clipboard.writeText(json)}catch(_){}
+  }catch(e){set('商品行结构诊断失败：'+e.message)}
+};
