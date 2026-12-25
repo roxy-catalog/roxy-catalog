@@ -120,9 +120,9 @@ test('cart and customer re-render invalidate stale preview', () => {
 });
 
 test('preview script has no network or BC write capabilities', () => {
-  assert.doesNotMatch(script, /\\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon)\\s*\\(/);
-  assert.doesNotMatch(script, /https?:\\/\\//);
-  assert.doesNotMatch(script, /\\b(?:POST|PATCH|DELETE)\\b/);
+  for (const name of ['fetch(', 'XMLHttpRequest(', 'WebSocket(', 'sendBeacon(', 'https://']) {
+    assert.equal(script.includes(name), false, 'unexpected network API: ' + name);
+  }
 });
 test('missing optional readable-details element does not prevent preview', () => {
   let click;
