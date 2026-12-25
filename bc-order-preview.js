@@ -5,6 +5,7 @@
   const panel = document.getElementById('bcPreviewPanel');
   const output = document.getElementById('bcPreviewJson');
   const summary = document.getElementById('bcPreviewSummary');
+  const details = document.getElementById('bcPreviewDetails');
   if (!btn || !panel || !output || !summary) return;
 
   function buildPreview(customer, rows) {
@@ -36,12 +37,25 @@
       summary.textContent = result.valid
         ? '模拟订单校验通过：' + result.preview.lines.length + ' 行。没有创建 BC 订单。'
         : '请修正：' + result.errors.join('；');
+      if (details) {
+        const p = result.preview;
+        const customerLabel = [p.customerNumber, p.customerName].filter(Boolean).join(' · ');
+        const lines = p.lines.map(function (line) {
+          return line.lineNo + '. ' + line.itemNumber + ' — ' + line.description + ' × ' + line.quantity + ' ' + line.unitOfMeasureCode;
+        });
+        // textContent keeps customer/product names inert, even when they contain HTML.
+        details.textContent = '客户：' + customerLabel
+          + (p.shipToCode ? '\\nShip-to Code：' + p.shipToCode : '')
+          + '\\n订单明细：\\n' + lines.join('\\n');
+        details.style.whiteSpace = 'pre-wrap';
+      }
       output.value = JSON.stringify(result, null, 2);
       panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (err) {
       panel.hidden = false;
       summary.textContent = '预览失败，请检查客户及购物车数据。';
       output.value = '';
+      if (details) details.textContent = '';
       console.error('BC preview failed', err);
     }
   });
