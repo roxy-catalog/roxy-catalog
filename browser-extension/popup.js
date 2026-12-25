@@ -62,23 +62,14 @@ document.getElementById('diagnostic').onclick=async()=>{
   }catch(e){set('诊断失败：'+e.message)}
 };
 
-document.getElementById('locate').onclick=async()=>{
-  try {
-    const t=await tab();
-    if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
-    const result=await sendBcMessage(t,{type:'ROXY_BC_LOCATE',field:'type'});
-    set(result?.ok?'已在 BC 页面高亮 Type 输入框。没有填写或保存数据。':'无法可靠定位：'+(result?.error||'未知错误')+'（候选数：'+(result?.count??'?')+'）');
-  }catch(e){set('定位失败：'+e.message)}
-};
-
 // Run a self-contained read-only probe in each permitted frame. No values, URLs or page text exported.
 function probeBcFrame() {
   const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();
   const patterns={
     type:/^(type|类型)$/,
-    item:/^(no\\.?|number|item\\s*(no\\.?|number)|商品编号)$/,
-    quantity:/^(quantity|qty\\.?|数量)$/,
-    unit:/^(unit\\s*of\\s*measure(?:\\s*code)?|uom|单位)$/
+    item:/^(no[.]?|number|item +no[.]?|item +number|商品编号)$/,
+    quantity:/^(quantity|qty[.]?|数量)$/,
+    unit:/^(unit +of +measure( +code)?|uom|单位)$/
   };
   const visible=el=>{
     const r=el.getBoundingClientRect(),s=getComputedStyle(el);
@@ -141,4 +132,51 @@ document.getElementById('columns').onclick=async()=>{
     await navigator.clipboard.writeText(JSON.stringify(safe,null,2));
     set('已复制 '+frames.length+' 个可访问框架的匿名结构诊断。请粘贴到聊天中。');
   }catch(e){set('列结构诊断失败：'+e.message)}
+};
+
+
+// Highlight only the matching column header and first row cell; never focus, click, type or save.
+function locateBcLineColumns() {
+  const normalized=v=>String(v||'').trim().toLowerCase().replace(/\\s+/g,' ');
+  const wanted={
+    type:['type','类型'],
+    item:['no.','no','item no.','item number','商品编号'],
+    quantity:['quantity','qty.','数量'],
+    unit:['unit of measure code','unit of measure','uom','单位']
+  };
+  const tables=[...document.querySelectorAll('table')];
+  const candidates=tables.map((table,index)=>{
+    const heads=[...table.querySelectorAll('th,[role="columnheader"]')];
+    const fields={};
+    for(const [key,labels] of Object.entries(wanted)){
+      const matched=heads.filter(h=>labels.includes(normalized(h.getAttribute('aria-label')||h.textContent)));
+      if(matched.length===1)fields[key]=matched[0];
+    }
+    return {table,index,fields,score:Object.keys(fields).length};
+  }).filter(t=>t.score===4);
+  if(candidates.length!==1)return {found:false,matchedTableCount:candidates.length};
+  const {table,index,fields}=candidates[0];
+  const positions={};
+  const firstRow=[...table.querySelectorAll('tr')].find(tr=>tr.querySelector('td'));
+  for(const [key,head] of Object.entries(fields)){
+    const column=head.cellIndex;
+    const cell=firstRow?.cells?.[column]||null;
+    // Mark the header only: this is visual, temporary and cannot edit quote values.
+    head.style.outline='3px solid #e0a100';
+    positions[key]={cellIndex:column,firstRowCellFound:!!cell,
+      firstRowEditorCount:cell?.querySelectorAll('input,textarea,[role="textbox"],[role="combobox"]')?.length||0};
+  }
+  return {found:true,tableIndex:index,positions,readOnly:true};
+}
+document.getElementById('locate').onclick=async()=>{
+  try{
+    const t=await tab();
+    if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
+    const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:locateBcLineColumns});
+    const matches=frames.filter(f=>f.result?.found);
+    if(matches.length!==1)throw Error('匹配到 '+matches.length+' 个 Lines 表格，拒绝猜测');
+    const result={schema:'roxy-bc-lines-locator-v1',frameId:matches[0].frameId,...matches[0].result};
+    await navigator.clipboard.writeText(JSON.stringify(result,null,2));
+    set('已高亮四个 Lines 列表头，并复制匿名定位结果。没有输入或保存。请粘贴到聊天中。');
+  }catch(e){set('定位失败：'+e.message)}
 };
