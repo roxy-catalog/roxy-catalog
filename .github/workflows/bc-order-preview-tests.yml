@@ -2,6 +2,7 @@ name: BC order preview tests
 on:
   pull_request:
     paths:
+      - 'index.html'
       - 'bc-order-preview.js'
       - 'tests/bc-order-preview.test.cjs'
       - '.github/workflows/bc-order-preview-tests.yml'
