@@ -831,6 +831,21 @@ function pasteCheckText(rows){
   lines.push(isPublicMode()?'粘完对照 BC：行数、每行数量和单位与清单一致。':'粘完对照 BC：行数、每行数量和单位与清单一致、总价。');
   return lines.join('\n');
 }
+// Extension handoff: read-only, on explicit request. No BC writes or credentials.
+document.addEventListener('roxy-bc-extension-request', () => {
+  let detail;
+  try {
+    const v=validateExport();
+    if (!v) detail={ok:false,error:'购物车尚未满足导出条件'};
+    else detail={
+      ok:true,
+      customerNumber:String(v.cur.no||'').trim(),
+      lines:v.rows.map(({p,qty,unit})=>({sku:String(p.sku),quantity:Number(qty),unit:String(unit||unitOf(p.sku))})),
+      tsv:orderPasteText(v.rows)
+    };
+  } catch(e) { detail={ok:false,error:'无法读取当前购物车'}; }
+  document.dispatchEvent(new CustomEvent('roxy-bc-extension-response',{detail}));
+});
 function showExportPreview(text){ const ta=document.getElementById('exportPreview'); ta.value=text; document.getElementById('exportPanel').style.display='block'; }
 async function doCopyOrderPaste(){
   const v=validateExport(); if(!v) return;
