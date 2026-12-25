@@ -46,6 +46,25 @@ const path = require('node:path');
     await page.evaluate(() => window.roxyInvalidateBcPreview());
     assert.equal(await page.locator('#bcPreviewPanel').isVisible(), false);
     assert.equal(await page.locator('#bcPreviewCopy').isDisabled(), true);
+    // A delayed clipboard permission result must not revive an invalidated preview.
+    await page.evaluate(() => {
+      window.currentCustomer = () => ({ no: '100139', name: 'Browser Test', shipTo: 'STORE01' });
+      window.orderRows = () => [{ p: { sku: '105059A' }, qty: 3, unit: 'CS' }];
+      window.__releaseClipboard = null;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: () => new Promise(resolve => { window.__releaseClipboard = resolve; })
+      } });
+    });
+    await page.locator('#bcPreviewBtn').click();
+    await page.locator('#bcPreviewCopy').click();
+    assert.equal(await page.locator('#bcPreviewCopy').isDisabled(), true);
+    await page.evaluate(() => {
+      window.roxyInvalidateBcPreview();
+      window.__releaseClipboard();
+    });
+    assert.equal(await page.locator('#bcPreviewCopy').isDisabled(), true);
+    assert.equal(await page.locator('#bcPreviewPaste').inputValue(), '');
+    assert.equal(await page.locator('#bcPreviewCopyStatus').innerText(), '');
     // Invalid input must not appear as a successful BC order preview.
     await page.evaluate(() => {
       window.currentCustomer = () => ({ no: '' });
