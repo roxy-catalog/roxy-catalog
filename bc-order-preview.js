@@ -8,6 +8,8 @@
   const details = document.getElementById('bcPreviewDetails');
   const paste = document.getElementById('bcPreviewPaste');
   const copy = document.getElementById('bcPreviewCopy');
+  const copyCustomer = document.getElementById('bcPreviewCopyCustomer');
+  let validatedCustomerNo = '';
   const copyStatus = document.getElementById('bcPreviewCopyStatus');
   if (!btn || !panel || !output || !summary) return;
   let previewRevision = 0;
@@ -48,12 +50,16 @@
     if (details) details.textContent = '';
     if (paste) paste.value = '';
     if (copy) copy.disabled = true;
+    if (copyCustomer) copyCustomer.disabled = true;
+    validatedCustomerNo = '';
     if (copyStatus) copyStatus.textContent = '';
   };
 
   btn.addEventListener('click', function () {
     previewRevision += 1;
     if (copy) copy.disabled = true;
+    if (copyCustomer) copyCustomer.disabled = true;
+    validatedCustomerNo = '';
     if (paste) paste.value = '';
     if (copyStatus) copyStatus.textContent = '';
     try {
@@ -89,6 +95,8 @@
         return ['Item', '', line.itemNumber, '', line.quantity, line.unitOfMeasureCode].join('\t');
       }).join('\n') : '';
       if (copy) copy.disabled = !result.valid || !paste || !paste.value;
+      validatedCustomerNo = result.valid ? result.preview.customerNumber : '';
+      if (copyCustomer) copyCustomer.disabled = !validatedCustomerNo;
       if (copyStatus) copyStatus.textContent = '';
       output.value = JSON.stringify(result, null, 2);
       panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -98,9 +106,25 @@
       output.value = '';
       if (paste) paste.value = '';
       if (copy) copy.disabled = true;
+      if (copyCustomer) copyCustomer.disabled = true;
+      validatedCustomerNo = '';
       if (copyStatus) copyStatus.textContent = '';
       if (details) details.textContent = '';
       console.error('BC preview failed', err);
+    }
+  });
+  if (copyCustomer) copyCustomer.addEventListener('click', async function () {
+    if (copyCustomer.disabled || !validatedCustomerNo) return;
+    const revision = previewRevision;
+    const customerNo = validatedCustomerNo;
+    copyCustomer.disabled = true;
+    try {
+      await navigator.clipboard.writeText(customerNo);
+      if (revision === previewRevision && copyStatus) copyStatus.textContent = '已复制客户编号：' + customerNo + '。请在 BC 客户字段粘贴。';
+    } catch (err) {
+      if (revision === previewRevision && copyStatus) copyStatus.textContent = '无法自动复制客户编号，请从预览明细中手动复制。';
+    } finally {
+      if (revision === previewRevision && validatedCustomerNo === customerNo) copyCustomer.disabled = false;
     }
   });
   if (copy && paste) copy.addEventListener('click', async function () {
