@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { randomUUID } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
@@ -116,4 +117,28 @@ test('one request journal cannot be reused for another company, environment, or 
   const order = connectorConfig(env, 'order', { write: true });
   connect(quote, contractMock(quote), file).close();
   assert.throws(() => connect(order, contractMock(order), file), /其他 BC 目标/);
+});
+
+test('offline config check reports readiness without exposing credential values or contacting BC', () => {
+  const command = join(__dirname, '..', 'bc-integration', 'cli.cjs');
+  const values = { ...env, ROXY_BC_CLIENT_SECRET: 'SENSITIVE-TEST-SECRET-DO-NOT-PRINT' };
+  const ok = spawnSync(process.execPath, [command, 'check-config', 'quote'], {
+    env: { PATH: process.env.PATH || '', ...values }, encoding: 'utf8', timeout: 5000
+  });
+  assert.equal(ok.status, 0, ok.stderr);
+  const report = JSON.parse(ok.stdout);
+  assert.equal(report.mode, 'local_config_only');
+  assert.equal(report.networkRequests, 0);
+  assert.equal(report.readyForReadOnlyAttempt, true);
+  assert.equal(report.checks.length, 5);
+  assert.ok(report.checks.every(check => check.status === 'configured'));
+  assert.doesNotMatch(ok.stdout + ok.stderr, /SENSITIVE-TEST-SECRET|[0-9a-f]{8}-[0-9a-f]{4}/i);
+
+  const missing = spawnSync(process.execPath, [command, 'check-config', 'quote'], {
+    env: { PATH: process.env.PATH || '' }, encoding: 'utf8', timeout: 5000
+  });
+  assert.equal(missing.status, 0, missing.stderr);
+  const absent = JSON.parse(missing.stdout);
+  assert.equal(absent.readyForReadOnlyAttempt, false);
+  assert.ok(absent.checks.every(check => check.status === 'missing_or_invalid'));
 });
