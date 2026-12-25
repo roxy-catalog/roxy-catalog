@@ -117,6 +117,7 @@
       confirmedQuote: Boolean(scope),
       ready: Boolean(context),
       blankRows: context ? dataRows(context.grid).filter(row => blank(context, row)).length : 0,
+      childIframeCount: document.querySelectorAll('iframe').length,
       readOnly: true
     };
   }

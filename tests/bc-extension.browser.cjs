@@ -163,6 +163,18 @@ async function packagedExtension() {
     const quote = await context.newPage();
     await quote.goto(shellUrl);
     await quote.bringToFront();
+    const targetFrame = quote.frames().find(item => item.url() === frameUrl);
+    await popup.locator('#inspect').evaluate(button => button.click());
+    await popup.getByText('已识别报价单框架和空白行。此次检查只读。', { exact: false }).waitFor({ timeout: 5000 });
+    const status = await popup.locator('#status').innerText();
+    const report = JSON.parse(status.slice(status.indexOf('{')));
+    assert.equal(report.inspectedFrameCount, 2);
+    assert.equal(report.quoteFrameCount, 1);
+    assert.equal(report.linesFrameCount, 1);
+    assert.equal(report.frames.find(frame => frame.frameId === 0).quote, false);
+    assert.equal(report.frames.find(frame => frame.frameId !== 0).quote, true);
+    assert.doesNotMatch(status, /100139|101103A|https:\/\/|Q00000109/);
+    assert.deepEqual(await targetFrame.evaluate(() => window.readFixture().interactions), []);
     await popup.locator('#confirm').evaluate(box => box.click());
     await popup.locator('#start').evaluate(button => button.click());
     await popup.getByText('填写完成 · 1/1 行已核对').waitFor({ timeout: 14000 }).catch(async error => {

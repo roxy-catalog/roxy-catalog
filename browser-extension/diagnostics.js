@@ -1,22 +1,48 @@
 'use strict';
 
-async function sendBcMessage(t, message) {
-  try { return await chrome.tabs.sendMessage(t.id, message); }
-  catch (error) {
-    if (!/Receiving end does not exist|Could not establish connection/i.test(String(error?.message))) throw error;
-    await chrome.scripting.executeScript({target:{tabId:t.id},files:['bc.js']});
-    return chrome.tabs.sendMessage(t.id, message);
-  }
+async function inspectBcFrames() {
+  const t = await tab();
+  if (new URL(t.url).origin !== 'https://businesscentral.dynamics.com') throw Error('请打开 Business Central。');
+  // Reuse the same isolated, read-only inspection that the fill workflow uses
+  // before choosing the one document in which it is allowed to write.
+  const results = await chrome.scripting.executeScript({
+    target: { tabId: t.id, allFrames: true }, files: ['fill.js']
+  });
+  const frames = results.filter(entry => entry.result?.readOnly).map(({ frameId, result }) => ({
+    frameId,
+    quote: result.confirmedQuote,
+    linesGridFound: result.ready,
+    blankRows: result.blankRows,
+    childIframeCount: result.childIframeCount
+  }));
+  const quoteFrameCount = frames.filter(frame => frame.quote).length;
+  const linesFrameCount = frames.filter(frame => frame.linesGridFound).length;
+  return {
+    schema: 'roxy-bc-frame-readiness-v2',
+    mode: 'read_only',
+    inspectedFrameCount: frames.length,
+    quoteFrameCount,
+    linesFrameCount,
+    blankRowsFound: linesFrameCount === 1 && frames.some(frame => frame.linesGridFound && frame.blankRows > 0),
+    frames
+  };
 }
-document.getElementById('inspect').onclick=async()=>{
+
+function describeBcFrames(report) {
+  if (report.linesFrameCount > 1) return '找到多个 Lines 框架，无法确定唯一目标。';
+  if (!report.quoteFrameCount) return '可访问的框架中未识别到已授权的生产报价单。';
+  if (!report.linesFrameCount) return '已识别报价单，尚未找到唯一 Lines 网格。';
+  if (!report.blankRowsFound) return '已识别 Lines 网格，未看到可用空白行。';
+  return '已识别报价单框架和空白行。此次检查只读。';
+}
+
+document.getElementById('inspect').onclick = async () => {
   try {
-    const t=await tab();
-    if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 Business Central');
-    const r=await sendBcMessage(t,{type:'ROXY_BC_INSPECT'});
-    const {cart}=await chrome.storage.session.get('cart');
-    set(JSON.stringify({...r,cartRows:cart?.lines?.length||0},null,2));
-  }catch(e){set('检查失败：'+e.message)}
+    const report = await inspectBcFrames();
+    set(describeBcFrames(report) + '\n' + JSON.stringify(report, null, 2));
+  } catch (error) { set('检查失败：' + error.message); }
 };
+
 document.getElementById('copy').onclick=async()=>{
   try {
     const {cart}=await chrome.storage.session.get('cart');
@@ -26,25 +52,14 @@ document.getElementById('copy').onclick=async()=>{
   }catch(e){set('复制失败：'+e.message)}
 };
 
-document.getElementById('diagnostic').onclick=async()=>{
+document.getElementById('diagnostic').onclick = async () => {
   try {
-    const t=await tab();
-    if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请先打开 BC Sales Quote');
-    const r=await sendBcMessage(t,{type:'ROXY_BC_INSPECT'});
-    if(!r?.ok)throw Error(r?.error||'诊断失败');
-    // Whitelist structural metadata only. Never include URL, customer numbers, field values, tokens or cart.
-    const safe={
-      schema:'roxy-bc-dom-diagnostic-v1',mode:r.mode,
-      quote:!!r.quote,order:!!r.order,gridCount:r.gridCount,
-      visibleControls:r.visibleControls,matchedFieldCounts:r.matchedFieldCounts,
-      typeCellCandidates:r.typeCellCandidates,iframeCount:r.iframeCount,
-      editableGridCount:r.editableGridCount,
-      // Header labels may contain business data in customized tenants; omit them from export.
-      columnHeaderCount:Array.isArray(r.columnHeaders)?r.columnHeaders.length:0
-    };
-    await navigator.clipboard.writeText(JSON.stringify(safe,null,2));
-    set('已复制不含字段值和网址的页面结构诊断。可将结果发给开发者，用于定位 BC 表单。');
-  }catch(e){set('诊断失败：'+e.message)}
+    const report = await inspectBcFrames();
+    const json = JSON.stringify(report, null, 2);
+    try { await navigator.clipboard.writeText(json); }
+    catch { set('浏览器未允许复制，可从下方手动复制。\n' + json); return; }
+    set(describeBcFrames(report) + ' 已复制框架诊断。');
+  } catch (error) { set('诊断失败：' + error.message); }
 };
 
 // Run a self-contained read-only probe in each permitted frame. No values, URLs or page text exported.
