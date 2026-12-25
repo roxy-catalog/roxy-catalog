@@ -55,7 +55,31 @@
       note: '仅探测可见控件结构；未读取字段值、未填写、未保存。BC 页面可能有 iframe 或虚拟化控件。'
     };
   }
+  let highlighted = null;
+  function locateField(key) {
+    const entry = FIELD_HINTS.find(([name]) => name === key);
+    if (!entry) return {ok:false,error:'未知字段'};
+    if (highlighted?.isConnected) {
+      highlighted.style.outline = highlighted.dataset.roxyPreviousOutline || '';
+      delete highlighted.dataset.roxyPreviousOutline;
+    }
+    highlighted = null;
+    const candidates = [...document.querySelectorAll('input,textarea,[role="textbox"],[role="combobox"],[contenteditable="true"]')]
+      .filter(visible).filter(el => entry[1].test(labelFor(el)));
+    if (candidates.length !== 1) return {ok:false,count:candidates.length,error:candidates.length ? '找到多个候选控件，拒绝猜测' : '没有找到可见控件'};
+    const target = candidates[0];
+    target.dataset.roxyPreviousOutline = target.style.outline;
+    target.style.outline = '3px solid #e0a100';
+    target.scrollIntoView({block:'center',behavior:'smooth'});
+    highlighted = target;
+    return {ok:true,count:1,note:'仅标记控件位置，没有输入或保存数据'};
+  }
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message?.type === 'ROXY_BC_LOCATE') {
+      try { respond(locateField(message.field)); }
+      catch (error) { respond({ok:false,error:'控件定位失败'}); }
+      return;
+    }
     if (message?.type !== 'ROXY_BC_INSPECT') return;
     try { respond(inspect()); }
     catch (error) { respond({ok:false,error:'BC 页面结构检查失败',canAutofill:false}); }
