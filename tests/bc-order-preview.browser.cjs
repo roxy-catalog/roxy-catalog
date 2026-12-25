@@ -114,6 +114,20 @@ const path = require('node:path');
     assert.match(await page.locator('#bcPreviewSummary').innerText(), /SKU 与单位相同/);
     assert.match(await page.locator('#bcPreviewSummary').innerText(), /5 CS/);
     assert.equal((await page.locator('#bcPreviewPaste').inputValue()).split(String.fromCharCode(10)).length, 2);
+    // Delayed clipboard completion must not restore a stale copy button or status.
+    await page.evaluate(() => {
+      window.__releaseCopy = null;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: () => new Promise(resolve => { window.__releaseCopy = resolve; })
+      } });
+    });
+    await page.locator('#bcPreviewCopy').click({ noWaitAfter: true });
+    await page.waitForFunction(() => typeof window.__releaseCopy === 'function');
+    await page.evaluate(() => window.roxyInvalidateBcPreview());
+    await page.evaluate(() => window.__releaseCopy());
+    assert.equal(await page.locator('#bcPreviewCopy').isDisabled(), true);
+    assert.equal(await page.locator('#bcPreviewPaste').inputValue(), '');
+    assert.equal(await page.locator('#bcPreviewCopyStatus').innerText(), '');
     // Load the real catalog HTML, not only the isolated fixture.
     const fs = require('node:fs');
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
