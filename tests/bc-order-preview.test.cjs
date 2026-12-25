@@ -141,3 +141,11 @@ test('missing optional readable-details element does not prevent preview', () =>
   click();
   assert.equal(JSON.parse(output.value).valid, true);
 });
+
+test('quantity edits and UOM edits invalidate an existing preview', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /function setQty\(sku, qty\)\{\s*if\(window\.roxyInvalidateBcPreview\)/);
+  const unitHandler = html.match(/rowsEl\.addEventListener\('change', e=>\{ const sel=e\.target\.closest\('\.unit-select'\);[^\n]+/);
+  assert.ok(unitHandler, 'missing cart UOM change handler');
+  assert.match(unitHandler[0], /window\.roxyInvalidateBcPreview\(\)/);
+});
