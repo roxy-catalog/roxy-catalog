@@ -55,6 +55,43 @@
       note: '仅探测可见控件结构；未读取字段值、未填写、未保存。BC 页面可能有 iframe 或虚拟化控件。'
     };
   }
+  // Structural-only column discovery: never reads cell values or field values.
+  const TARGET_COLUMNS = {
+    type: /^(type|类型)$/i,
+    item: /^(no\\.?|number|item\\s*(no\\.?|number)|商品编号)$/i,
+    quantity: /^(quantity|数量)$/i,
+    unit: /^(unit\\s*of\\s*measure(?:\\s*code)?|uom|单位)$/i
+  };
+  function columnStructure() {
+    const headers = [...document.querySelectorAll('th,[role="columnheader"]')].filter(visible);
+    const result = {};
+    for (const [field, regex] of Object.entries(TARGET_COLUMNS)) {
+      const matched = headers.filter(h => regex.test(clean(h.getAttribute('aria-label') || h.textContent)));
+      result[field] = {
+        headerCount: matched.length,
+        headers: matched.map(h => ({
+          tag: h.tagName.toLowerCase(),
+          role: h.getAttribute('role') || '',
+          ariaColIndex: h.getAttribute('aria-colindex') || '',
+          cellIndex: typeof h.cellIndex === 'number' ? h.cellIndex : null,
+          gridAncestor: !!h.closest('table,[role="grid"],[role="treegrid"]')
+        })),
+        editorCount: [...document.querySelectorAll('input,textarea,[role="textbox"],[role="combobox"],[contenteditable="true"]')]
+          .filter(visible).filter(el => regex.test(labelFor(el))).length
+      };
+    }
+    return result;
+  }
+  function diagnostic() {
+    return {
+      ok: true, schema: 'roxy-bc-column-structure-v2', mode: 'read_only',
+      columns: columnStructure(),
+      tableCount: [...document.querySelectorAll('table')].filter(visible).length,
+      gridCount: [...document.querySelectorAll('[role="grid"],[role="treegrid"]')].filter(visible).length,
+      iframeCount: document.querySelectorAll('iframe').length,
+      note: '只包含标签类型、列序号和匹配数量；不读取或导出客户、商品、数量、网址或控件值。'
+    };
+  }
   let highlighted = null;
   function locateField(key) {
     const entry = FIELD_HINTS.find(([name]) => name === key);
@@ -75,6 +112,11 @@
     return {ok:true,count:1,note:'仅标记控件位置，没有输入或保存数据'};
   }
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message?.type === 'ROXY_BC_COLUMNS') {
+      try { respond(diagnostic()); }
+      catch (error) { respond({ok:false,error:'列结构诊断失败'}); }
+      return;
+    }
     if (message?.type === 'ROXY_BC_LOCATE') {
       try { respond(locateField(message.field)); }
       catch (error) { respond({ok:false,error:'控件定位失败'}); }
