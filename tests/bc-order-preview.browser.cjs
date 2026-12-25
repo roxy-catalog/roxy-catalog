@@ -15,11 +15,18 @@ const path = require('node:path');
         <p id="bcPreviewSummary"></p>
         <div id="bcPreviewDetails"></div>
         <textarea id="bcPreviewJson"></textarea>
+        <textarea id="bcPreviewPaste"></textarea>
+        <button id="bcPreviewCopy" disabled>Copy</button>
+        <p id="bcPreviewCopyStatus"></p>
       </section>
     `);
     await page.evaluate(() => {
       window.currentCustomer = () => ({ no: '100139', name: 'Browser Test', shipTo: 'STORE01' });
       window.orderRows = () => [{ p: { sku: '105059A', name_en: 'Sample' }, qty: 3, unit: 'CS' }];
+    });
+    await page.evaluate(() => {
+      window.__copied = '';
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copied = text; } } });
     });
     await page.addScriptTag({ path: path.join(__dirname, '..', 'bc-order-preview.js') });
     await page.locator('#bcPreviewBtn').click();
@@ -29,8 +36,16 @@ const path = require('node:path');
     const result = JSON.parse(await page.locator('#bcPreviewJson').inputValue());
     assert.equal(result.valid, true);
     assert.equal(result.preview.simulationOnly, true);
+    assert.equal(await page.locator('#bcPreviewCopy').isEnabled(), true);
+    await page.locator('#bcPreviewCopy').click();
+    assert.equal(await page.evaluate(() => window.__copied), ['Item', '', '105059A', '', 3, 'CS'].join(String.fromCharCode(9)));
+    assert.match(await page.locator('#bcPreviewCopyStatus').innerText(), /已复制/);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied'); } } }));
+    await page.locator('#bcPreviewCopy').click();
+    assert.match(await page.locator('#bcPreviewCopyStatus').innerText(), /手动选择并复制/);
     await page.evaluate(() => window.roxyInvalidateBcPreview());
     assert.equal(await page.locator('#bcPreviewPanel').isVisible(), false);
+    assert.equal(await page.locator('#bcPreviewCopy').isDisabled(), true);
     // Invalid input must not appear as a successful BC order preview.
     await page.evaluate(() => {
       window.currentCustomer = () => ({ no: '' });
@@ -41,6 +56,8 @@ const path = require('node:path');
     assert.equal(invalid.valid, false);
     assert.match(await page.locator('#bcPreviewSummary').innerText(), /请修正/);
     assert.equal(invalid.preview.simulationOnly, true);
+    assert.equal(await page.locator('#bcPreviewCopy').isDisabled(), true);
+    assert.equal(await page.locator('#bcPreviewPaste').inputValue(), '');
     // Mixed UOM values must not be added together as if they shared a unit.
     await page.evaluate(() => {
       window.currentCustomer = () => ({ no: '100139' });
