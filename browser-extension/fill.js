@@ -246,7 +246,10 @@
       if (!target || !row.isConnected) throw problem('row_changed', '目标商品行已变化。');
       const initial = editor(target);
       if (initial) initial.focus();
-      else target.click();
+      else {
+        const display = one(shown(target, '[role="textbox"],[role="combobox"],input'));
+        (display || target).click();
+      }
       return editor(target);
     }
 
@@ -397,6 +400,28 @@
           quantity.dispatchEvent(new Event('change', { bubbles: true }));
           return quantity;
         }, current);
+
+        await guarded(() => {
+          const found = one(rowsFor(current));
+          if (!found) throw problem('row_changed', '数量校验期间目标行已变化。');
+          check(found);
+          if (owned(found, 'quantity', input)) {
+            // The web client can validate Qty on Tab, before it moves focus.
+            // A synthetic Tab has no native navigation; keep any fallback
+            // focus move within the same verified line and never dispatch it globally.
+            const tabKey = { key: 'Tab', code: 'Tab', keyCode: 9, which: 9, bubbles: true, cancelable: true };
+            input.dispatchEvent(new KeyboardEvent('keydown', tabKey));
+            if (input.isConnected) input.dispatchEvent(new KeyboardEvent('keyup', tabKey));
+            if (owned(found, 'quantity', input)) editor(cell(found, context.fields.unit))?.focus();
+          }
+        }, current);
+
+        await until(() => {
+          const found = one(rowsFor(current));
+          return found && document.activeElement !== input &&
+            Number((readRow(context, found).quantity || '').replaceAll(',', '')) === line.quantity
+            ? { fingerprint: 'quantity-exited' } : null;
+        }, 'quantity_unverified', 'BC 未能退出数量编辑框并保留填写的值。', () => one(rowsFor(current)));
 
         await guarded(() => {
           const found = one(rowsFor(current));

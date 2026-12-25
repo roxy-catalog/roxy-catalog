@@ -78,7 +78,13 @@ function fixture(mode) {
           alert.setAttribute('role', 'alert');
           alert.textContent = 'Quantity exceeds limit';
           document.body.append(alert);
-        } else data.qty = el.value;
+        } else if (mode !== 'tab required') data.qty = el.value;
+      };
+      if (field === 'qty') el.onkeydown = event => {
+        if (mode === 'tab required' && event.key === 'Tab' && event.keyCode === 9 && document.activeElement === el) {
+          interactions.push('tab:' + el.value);
+          data.qty = el.value;
+        }
       };
       cell.append(el);
     }
@@ -194,6 +200,7 @@ async function packagedExtension() {
     const scenarios = [
       ['success', true, undefined, 2],
       ['type', true, undefined, 1],
+      ['tab required', true, undefined, 1],
       ['missing', false, 'lookup_no_match', 0],
       ['duplicate', false, 'lookup_duplicate', 0],
       ['existing', false, 'existing_item', 0],
@@ -250,6 +257,10 @@ async function packagedExtension() {
           assert.ok(!result.after.interactions.some(entry => entry.startsWith('selected:')), mode);
         }
         if (mode === 'ignored') assert.ok(!result.after.interactions.some(entry => entry.startsWith('qty:')));
+        if (mode === 'tab required') {
+          assert.equal(result.after.model[1].qty, '2');
+          assert.ok(result.after.interactions.includes('tab:2'));
+        }
         console.log('PASS ' + mode);
       } finally { await page.close(); }
     }
