@@ -20,6 +20,7 @@ const path = require('node:path');
         <button id="bcPreviewCopyCustomer" disabled>Copy Customer</button>
         <p id="bcPreviewCopyStatus"></p>
         <p id="bcPreviewNextStep"></p>
+        <div id="bcPreviewChecklist"></div>
       </section>
     `);
     await page.evaluate(() => {
@@ -39,6 +40,7 @@ const path = require('node:path');
     assert.equal(result.valid, true);
     assert.equal(result.preview.simulationOnly, true);
     assert.match(await page.locator('#bcPreviewNextStep').innerText(), /第 1 步/);
+    assert.match(await page.locator('#bcPreviewChecklist').innerText(), /商品行数：1/);
     assert.equal(await page.locator('#bcPreviewCopyCustomer').isEnabled(), true);
     await page.locator('#bcPreviewCopyCustomer').click();
     assert.equal(await page.evaluate(() => window.__copied), '100139');
@@ -86,8 +88,10 @@ const path = require('node:path');
     assert.match(await page.locator('#bcPreviewSummary').innerText(), /请修正/);
     assert.match(await page.locator('#bcPreviewNextStep').innerText(), /请先修正/);
     assert.equal(invalid.preview.simulationOnly, true);
+    assert.equal(await page.locator('#bcPreviewChecklist').innerText(), '');
     assert.equal(await page.locator('#bcPreviewCopy').isDisabled(), true);
     assert.equal(await page.locator('#bcPreviewPaste').inputValue(), '');
+    assert.equal(await page.locator('#bcPreviewChecklist').innerText(), '');
     // Mixed UOM values must not be added together as if they shared a unit.
     await page.evaluate(() => {
       window.currentCustomer = () => ({ no: '100139' });
