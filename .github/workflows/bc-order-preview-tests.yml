@@ -17,6 +17,13 @@ jobs:
           node-version: '22'
       - name: Check JS syntax
         run: node --check bc-order-preview.js
+      - name: Validate extension scripts and manifest
+        run: |
+          node --check browser-extension/catalog.js
+          node --check browser-extension/bc.js
+          node --check browser-extension/popup.js
+          node --check browser-extension/background.js
+          node -e "const m=require('./browser-extension/manifest.json'); if(m.manifest_version!==3 || !m.content_scripts?.length) process.exit(1)"
       - name: Run BC simulation regression tests
         run: node --test tests/*.test.cjs
 
