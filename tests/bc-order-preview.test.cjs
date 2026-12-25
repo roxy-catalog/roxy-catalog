@@ -94,3 +94,9 @@ test('preview treats untrusted names as text rather than HTML', () => {
   assert.match(details.textContent, /<img src=x/);
   assert.equal(details.style.whiteSpace, 'pre-wrap');
 });
+
+test('rejects multiline identifiers before BC integration', () => {
+  const { result } = run({ no: '100139\\nSECOND' }, [item('105059A\\tX')]);
+  assert.equal(result.valid, false);
+  assert.equal(result.errors.filter(e => /换行或制表符/.test(e)).length, 2);
+});
