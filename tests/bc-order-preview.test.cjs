@@ -172,3 +172,17 @@ test('actual control characters in customer and SKU are rejected', () => {
   assert.equal(result.valid, false);
   assert.equal(result.errors.filter(e => /换行或制表符/.test(e)).length, 2);
 });
+
+test('missing ship-to code warns but does not block valid preview', () => {
+  const { result, summary } = run({ no: '100139', name: 'T&T' }, [item()]);
+  assert.equal(result.valid, true);
+  assert.equal(result.preview.shipToCode, '');
+  assert.match(result.warnings.join(' '), /Ship-to Code/);
+  assert.match(summary.textContent, /确认收货地址/);
+});
+test('selected ship-to code suppresses address warning', () => {
+  const { result, summary } = run({ no: '100139', shipTo: 'STORE01' }, [item()]);
+  assert.equal(result.valid, true);
+  assert.equal(result.warnings.length, 0);
+  assert.doesNotMatch(summary.textContent, /确认收货地址/);
+});
