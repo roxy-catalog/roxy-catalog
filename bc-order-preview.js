@@ -44,10 +44,18 @@
     try {
       const result = buildPreview(currentCustomer(), orderRows());
       const itemCount = result.preview.lines.length;
-      const quantityTotal = result.preview.lines.reduce(function (sum, line) { return sum + (Number.isFinite(line.quantity) ? line.quantity : 0); }, 0);
+      const totals = {};
+      result.preview.lines.forEach(function (line) {
+        if (Number.isInteger(line.quantity) && line.quantity > 0 && line.quantity <= 9999 && /^[A-Z]{1,4}$/.test(line.unitOfMeasureCode)) {
+          totals[line.unitOfMeasureCode] = (totals[line.unitOfMeasureCode] || 0) + line.quantity;
+        }
+      });
+      const quantitySummary = Object.keys(totals).sort().map(function (unit) {
+        return totals[unit] + ' ' + unit;
+      }).join('、');
       panel.hidden = false;
       summary.textContent = result.valid
-        ? '模拟订单校验通过：' + itemCount + ' 行，共 ' + quantityTotal + ' 个录单单位（可能包含不同单位）。没有创建 BC 订单。'
+        ? '模拟订单校验通过：' + itemCount + ' 行；数量：' + quantitySummary + '。没有创建 BC 订单。'
         : '请修正：' + result.errors.join('；');
       if (details) {
         const p = result.preview;
