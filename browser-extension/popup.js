@@ -2,6 +2,17 @@
 const status=document.getElementById('status');
 const set=t=>status.textContent=t;
 async function tab(){const [t]=await chrome.tabs.query({active:true,currentWindow:true});if(!t?.id)throw Error('找不到当前标签页');return t;}
+
+// On extension reload, already-open BC tabs may lack the current content script.
+// Retry once by injecting our packaged read-only script in the main frame.
+async function sendBcMessage(t, message) {
+  try { return await chrome.tabs.sendMessage(t.id, message); }
+  catch (error) {
+    if (!/Receiving end does not exist|Could not establish connection/i.test(String(error?.message))) throw error;
+    await chrome.scripting.executeScript({target:{tabId:t.id},files:['bc.js']});
+    return chrome.tabs.sendMessage(t.id, message);
+  }
+}
 document.getElementById('capture').onclick=async()=>{
   try {
     const t=await tab(), host=new URL(t.url).hostname;
@@ -16,7 +27,7 @@ document.getElementById('inspect').onclick=async()=>{
   try {
     const t=await tab();
     if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 Business Central');
-    const r=await chrome.tabs.sendMessage(t.id,{type:'ROXY_BC_INSPECT'});
+    const r=await sendBcMessage(t,{type:'ROXY_BC_INSPECT'});
     const {cart}=await chrome.storage.session.get('cart');
     set(JSON.stringify({...r,cartRows:cart?.lines?.length||0},null,2));
   }catch(e){set('检查失败：'+e.message)}
@@ -34,7 +45,7 @@ document.getElementById('diagnostic').onclick=async()=>{
   try {
     const t=await tab();
     if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请先打开 BC Sales Quote');
-    const r=await chrome.tabs.sendMessage(t.id,{type:'ROXY_BC_INSPECT'});
+    const r=await sendBcMessage(t,{type:'ROXY_BC_INSPECT'});
     if(!r?.ok)throw Error(r?.error||'诊断失败');
     // Whitelist structural metadata only. Never include URL, customer numbers, field values, tokens or cart.
     const safe={
@@ -55,7 +66,7 @@ document.getElementById('locate').onclick=async()=>{
   try {
     const t=await tab();
     if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
-    const result=await chrome.tabs.sendMessage(t.id,{type:'ROXY_BC_LOCATE',field:'type'});
+    const result=await sendBcMessage(t,{type:'ROXY_BC_LOCATE',field:'type'});
     set(result?.ok?'已在 BC 页面高亮 Type 输入框。没有填写或保存数据。':'无法可靠定位：'+(result?.error||'未知错误')+'（候选数：'+(result?.count??'?')+'）');
   }catch(e){set('定位失败：'+e.message)}
 };
@@ -65,7 +76,7 @@ document.getElementById('columns').onclick=async()=>{
   try {
     const t=await tab();
     if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
-    const r=await chrome.tabs.sendMessage(t.id,{type:'ROXY_BC_COLUMNS'});
+    const r=await sendBcMessage(t,{type:'ROXY_BC_COLUMNS'});
     if(!r?.ok)throw Error(r?.error||'诊断失败');
     await navigator.clipboard.writeText(JSON.stringify(r,null,2));
     set('已复制 Type、No.、Quantity、Unit of Measure 的匿名结构诊断。请粘贴到聊天中。');
