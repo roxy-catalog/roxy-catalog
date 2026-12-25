@@ -150,10 +150,21 @@ const path = require('node:path');
         writeText: async value => { window.__fullCopied = value; }
       } });
     });
+    await fullPage.locator('#bcPreviewCopyCustomer').evaluate(el => el.click());
+    await fullPage.waitForFunction(() => window.__fullCopied === '100139');
+    assert.match(await fullPage.locator('#bcPreviewNextStep').innerText(), /第 2 步/);
+    assert.match(await fullPage.locator('#bcPreviewCopyStatus').innerText(), /客户编号/);
     await fullPage.locator('#bcPreviewCopy').evaluate(el => el.click());
     await fullPage.waitForFunction(() => window.__fullCopied !== '');
     assert.equal(await fullPage.evaluate(() => window.__fullCopied), await fullPage.locator('#bcPreviewPaste').inputValue());
     assert.match(await fullPage.locator('#bcPreviewCopyStatus').innerText(), /已复制/);
+    assert.match(await fullPage.locator('#bcPreviewNextStep').innerText(), /第 3 步/);
+    await fullPage.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: async () => { throw new Error('permission denied'); } }
+    }));
+    await fullPage.locator('#bcPreviewCopyCustomer').evaluate(el => el.click());
+    await fullPage.waitForFunction(() => document.getElementById('bcPreviewCopyStatus').textContent.includes('手动复制'));
+    assert.match(await fullPage.locator('#bcPreviewCopyStatus').innerText(), /手动复制/);
     await fullPage.evaluate(() => window.roxyInvalidateBcPreview());
     assert.equal(await fullPage.locator('#bcPreviewCopy').isDisabled(), true);
     assert.equal(await fullPage.locator('#bcPreviewPaste').inputValue(), '');
