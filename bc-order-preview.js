@@ -45,7 +45,7 @@
       const result = buildPreview(currentCustomer(), orderRows());
       panel.hidden = false;
       summary.textContent = result.valid
-        ? '模拟订单校验通过：' + result.preview.lines.length + ' 行。没有创建 BC 订单。'
+        ? '模拟订单校验通过：' + itemCount + ' 行，共 ' + quantityTotal + ' 个录单单位（可能包含不同单位）。没有创建 BC 订单。'
         : '请修正：' + result.errors.join('；');
       if (details) {
         const p = result.preview;
