@@ -14,6 +14,14 @@
 | `ROXY_BC_CLIENT_ID` | Microsoft Entra 应用 GUID |
 | `ROXY_BC_CLIENT_SECRET` | 企业密钥配置提供的应用密钥 |
 
+在尝试连接真实 BC 之前，可先运行**完全离线的配置检查**：
+
+```sh
+node bc-integration/cli.cjs check-config quote
+```
+
+只显示各变量是否已配置且格式基本有效，不输出租户、公司、Client ID 或密钥的实际值；不请求令牌、不访问 BC。此检查通过**不代表** Entra 应用已获授权或 BC API 已连通。缺少配置时请联系公司 IT 通过批准的密钥管理和运行环境提供，不要将密钥粘贴到聊天、浏览器或仓库。
+
 对已存在的 Quote 运行以下命令，读回单头、客户和全部商品行。将示例编号换成待核对的实际编号。BC 请求只使用 GET。
 
 ```sh
