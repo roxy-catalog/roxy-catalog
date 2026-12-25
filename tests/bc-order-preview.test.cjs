@@ -15,7 +15,9 @@ function run(customer, rows) {
   const output = { value: '' };
   const details = { textContent: '', style: {} };
   const nodes = { bcPreviewBtn: button, bcPreviewPanel: panel, bcPreviewSummary: summary, bcPreviewJson: output, bcPreviewDetails: details };
+  const window = {};
   const context = {
+    window,
     document: { getElementById(id) { return nodes[id] || null; } },
     currentCustomer() { return customer; },
     orderRows() { return rows; },
@@ -24,7 +26,7 @@ function run(customer, rows) {
   vm.runInNewContext(script, context, { timeout: 1000 });
   assert.equal(typeof click, 'function', 'preview button must register click handler');
   click();
-  return { panel, summary, details, result: JSON.parse(output.value) };
+  return { panel, summary, details, output, window, result: JSON.parse(output.value) };
 }
 const item = (sku = '105059A', qty = 24, unit = 'PK') => ({ p: { sku, name_en: 'Sample' }, qty, unit });
 
@@ -99,4 +101,20 @@ test('rejects multiline identifiers before BC integration', () => {
   const { result } = run({ no: '100139\\nSECOND' }, [item('105059A\\tX')]);
   assert.equal(result.valid, false);
   assert.equal(result.errors.filter(e => /换行或制表符/.test(e)).length, 2);
+});
+
+test('changing cart or customer can invalidate a previous preview', () => {
+  const { panel, summary, details, output, window } = run({ no: '100139' }, [item()]);
+  assert.equal(panel.hidden, false);
+  assert.equal(typeof window.roxyInvalidateBcPreview, 'function');
+  window.roxyInvalidateBcPreview();
+  assert.equal(panel.hidden, true);
+  assert.equal(output.value, '');
+  assert.equal(summary.textContent, '');
+  assert.equal(details.textContent, '');
+});
+test('cart and customer re-render invalidate stale preview', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /function renderCart\(\)\{\s*if\(window\.roxyInvalidateBcPreview\)/);
+  assert.match(html, /function renderCustomers\(\)\{\s*if\(window\.roxyInvalidateBcPreview\)/);
 });
