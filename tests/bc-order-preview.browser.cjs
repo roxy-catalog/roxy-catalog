@@ -92,6 +92,21 @@ const path = require('node:path');
     const fullResult = JSON.parse(await fullPage.locator('#bcPreviewJson').inputValue());
     assert.equal(fullResult.valid, true);
     assert.equal(fullResult.preview.simulationOnly, true);
+    assert.equal(await fullPage.locator('#bcPreviewCopy').isEnabled(), true);
+    assert.equal(await fullPage.locator('#bcPreviewPaste').inputValue(), ['Item', '', '105059A', '', 1, 'CS'].join(String.fromCharCode(9)));
+    await fullPage.evaluate(() => {
+      window.__fullCopied = '';
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async value => { window.__fullCopied = value; }
+      } });
+    });
+    await fullPage.locator('#bcPreviewCopy').evaluate(el => el.click());
+    await fullPage.waitForFunction(() => window.__fullCopied !== '');
+    assert.equal(await fullPage.evaluate(() => window.__fullCopied), await fullPage.locator('#bcPreviewPaste').inputValue());
+    assert.match(await fullPage.locator('#bcPreviewCopyStatus').innerText(), /已复制/);
+    await fullPage.evaluate(() => window.roxyInvalidateBcPreview());
+    assert.equal(await fullPage.locator('#bcPreviewCopy').isDisabled(), true);
+    assert.equal(await fullPage.locator('#bcPreviewPaste').inputValue(), '');
     await fullPage.close();
     assert.deepEqual(errors, []);
     console.log('Chromium smoke test passed: preview, data, invalidation, no page errors');
