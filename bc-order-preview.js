@@ -45,8 +45,8 @@
         });
         // textContent keeps customer/product names inert, even when they contain HTML.
         details.textContent = '客户：' + customerLabel
-          + (p.shipToCode ? '\\nShip-to Code：' + p.shipToCode : '')
-          + '\\n订单明细：\\n' + lines.join('\\n');
+          + (p.shipToCode ? '\nShip-to Code：' + p.shipToCode : '')
+          + '\n订单明细：\n' + lines.join('\n');
         details.style.whiteSpace = 'pre-wrap';
       }
       output.value = JSON.stringify(result, null, 2);
