@@ -210,3 +210,16 @@ test('copy button enables only after valid order preview', () => {
   assert.equal(valid.copy.disabled, true);
   assert.equal(valid.paste.value, '');
 });
+
+test('duplicate SKU and unit are warned but kept as separate lines', () => {
+  const { result, paste } = run({ no: '100139' }, [item('105059A', 2, 'CS'), item('105059A', 3, 'CS')]);
+  assert.equal(result.valid, true);
+  assert.equal(result.preview.lines.length, 2);
+  assert.match(result.warnings.join(' '), /SKU 与单位相同/);
+  assert.equal(paste.value.split(String.fromCharCode(10)).length, 2);
+});
+test('same SKU with different units does not trigger duplicate warning', () => {
+  const { result } = run({ no: '100139' }, [item('105059A', 2, 'CS'), item('105059A', 3, 'EA')]);
+  assert.equal(result.valid, true);
+  assert.doesNotMatch(result.warnings.join(' '), /SKU 与单位相同/);
+});
