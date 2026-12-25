@@ -1,0 +1,48 @@
+/* Roxy BC Sales Order preview — local simulation only; no network calls. */
+(function () {
+  'use strict';
+  const btn = document.getElementById('bcPreviewBtn');
+  const panel = document.getElementById('bcPreviewPanel');
+  const output = document.getElementById('bcPreviewJson');
+  const summary = document.getElementById('bcPreviewSummary');
+  if (!btn || !panel || !output || !summary) return;
+
+  function buildPreview(customer, rows) {
+    const errors = [];
+    const customerNo = String(customer && customer.no || '').trim();
+    if (!customerNo) errors.push('请选择有客户编号的客户。');
+    if (!rows.length) errors.push('购物车没有有效商品行。');
+    const lines = rows.map(function (entry, i) {
+      const sku = String(entry.p && entry.p.sku || '').trim();
+      const quantity = Number(entry.qty);
+      const uom = String(entry.unit || '').trim().toUpperCase();
+      if (!sku) errors.push('第 ' + (i + 1) + ' 行缺少 SKU。');
+      if (!Number.isInteger(quantity) || quantity <= 0) errors.push('第 ' + (i + 1) + ' 行数量必须为正整数。');
+      if (uom !== 'CS' && uom !== 'PK') errors.push('第 ' + (i + 1) + ' 行单位必须为 CS 或 PK。');
+      return { lineNo: i + 1, itemNumber: sku, description: String(entry.p && (entry.p.name_en || entry.p.name) || ''), quantity: quantity, unitOfMeasureCode: uom };
+    });
+    return { valid: errors.length === 0, errors: errors, preview: {
+      simulationOnly: true, documentType: 'Sales Order', customerNumber: customerNo,
+      customerName: String(customer && (customer.name || '') || ''),
+      shipToCode: String(customer && (customer.shipTo || '') || ''),
+      lines: lines
+    }};
+  }
+
+  btn.addEventListener('click', function () {
+    try {
+      const result = buildPreview(currentCustomer(), orderRows());
+      panel.hidden = false;
+      summary.textContent = result.valid
+        ? '模拟订单校验通过：' + result.preview.lines.length + ' 行。没有创建 BC 订单。'
+        : '请修正：' + result.errors.join('；');
+      output.value = JSON.stringify(result, null, 2);
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (err) {
+      panel.hidden = false;
+      summary.textContent = '预览失败，请检查客户及购物车数据。';
+      output.value = '';
+      console.error('BC preview failed', err);
+    }
+  });
+})();
