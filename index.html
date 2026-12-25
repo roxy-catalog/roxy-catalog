@@ -289,6 +289,8 @@ header h1{display:none;}
         <strong>BC Sales Order 模拟预览 · 不会提交真实订单</strong>
         <p id="bcPreviewSummary" role="status"></p>
         <div id="bcPreviewDetails" style="font-size:13px;line-height:1.5"></div>
+        <div class="cart-actions"><button type="button" class="btn-main" id="bcPreviewCopy" disabled>复制已校验的 BC 商品行</button></div>
+        <p id="bcPreviewCopyStatus" role="status" aria-live="polite" style="font-size:12px"></p>
         <details><summary>核对 BC 六列粘贴内容</summary><textarea id="bcPreviewPaste" readonly rows="5" aria-label="BC 六列粘贴内容" style="width:100%;font-family:monospace;font-size:12px"></textarea></details>
         <details><summary>高级信息：查看模拟 JSON</summary>
         <label for="bcPreviewJson">模拟 JSON（仅在本机显示）</label>
