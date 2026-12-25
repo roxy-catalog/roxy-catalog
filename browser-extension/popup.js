@@ -180,7 +180,8 @@ document.getElementById('locate').onclick=async()=>{
     if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
     const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:locateBcLineColumns});
     const matches=frames.filter(f=>f.result?.found);
-    if(matches.length!==1){\n      const details=frames.map(f=>({frameId:f.frameId,...f.result}));
+    if(matches.length!==1){
+      const details=frames.map(f=>({frameId:f.frameId,...f.result}));
       const diagnostic=JSON.stringify({schema:'roxy-bc-locator-debug-v2',mode:'read_only',frames:details},null,2);
       set('定位未成功，诊断结果：\n'+diagnostic);
       try{await navigator.clipboard.writeText(diagnostic)}catch(_){}
