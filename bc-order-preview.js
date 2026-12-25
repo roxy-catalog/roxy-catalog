@@ -12,6 +12,7 @@
   let validatedCustomerNo = '';
   const copyStatus = document.getElementById('bcPreviewCopyStatus');
   const nextStep = document.getElementById('bcPreviewNextStep');
+  const checklist = document.getElementById('bcPreviewChecklist');
   if (!btn || !panel || !output || !summary) return;
   let previewRevision = 0;
 
@@ -49,6 +50,7 @@
     output.value = '';
     summary.textContent = '';
     if (details) details.textContent = '';
+    if (checklist) checklist.textContent = '';
     if (paste) paste.value = '';
     if (copy) copy.disabled = true;
     if (copyCustomer) copyCustomer.disabled = true;
@@ -96,6 +98,14 @@
       if (paste) paste.value = result.valid ? result.preview.lines.map(function (line) {
         return ['Item', '', line.itemNumber, '', line.quantity, line.unitOfMeasureCode].join('\t');
       }).join('\n') : '';
+      if (checklist) checklist.textContent = result.valid
+        ? ['客户编号：' + result.preview.customerNumber,
+          '商品行数：' + itemCount,
+          '数量（按单位分别统计）：' + quantitySummary,
+          '收货地址：' + (result.preview.shipToCode ? '核对 Ship-to Code ' + result.preview.shipToCode : '未提供 Ship-to Code，必须在 BC 核对'),
+          '逐行核对 SKU、数量和单位。',
+          '确认无误后再由你决定是否保存或提交 BC 订单。'].join('\n')
+        : '';
       if (copy) copy.disabled = !result.valid || !paste || !paste.value;
       validatedCustomerNo = result.valid ? result.preview.customerNumber : '';
       if (copyCustomer) copyCustomer.disabled = !validatedCustomerNo;
