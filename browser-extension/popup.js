@@ -277,3 +277,40 @@ document.getElementById('gridprobe').onclick=async()=>{
   try{await navigator.clipboard.writeText(json)}catch(_){}
  }catch(e){set('网格结构检查失败：'+e.message)}
 };
+
+
+// Map data row/cell indices inside the verified Lines grid; never inspect field values.
+function probeBcGridRows(){
+ const table=[...document.querySelectorAll('table')][4];
+ const grid=table?.closest('[role="grid"]');
+ if(!table||!grid)return {found:false,reason:'verified_grid_missing'};
+ const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+ const labels={2:'type',4:'no.',8:'quantity',9:'unit of measure code'};
+ const heads=[...table.querySelectorAll('th')];
+ if(!Object.entries(labels).every(([index,label])=>heads.some(h=>h.cellIndex===Number(index)&&norm(h.getAttribute('aria-label')||h.textContent)===label)))
+   return {found:false,reason:'header_guard'};
+ const rowEls=[...grid.querySelectorAll('[role="row"]')].filter(e=>!table.contains(e));
+ const rows=rowEls.slice(0,6).map((row,i)=>{
+  const cells=[...row.querySelectorAll('[role="gridcell"],[role="cell"],td')].filter(c=>c.closest('[role="row"]')===row);
+  return {rowIndex:i,cellCount:cells.length,
+   cells:cells.slice(0,40).map((cell,j)=>({
+    ordinal:j,role:cell.getAttribute('role')||null,tag:cell.tagName.toLowerCase(),
+    ariaColIndex:cell.getAttribute('aria-colindex')||null,
+    cellIndex:Number.isInteger(cell.cellIndex)?cell.cellIndex:null,
+    editorCount:cell.querySelectorAll('input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"]').length
+   }))};
+ });
+ return {found:true,readOnly:true,rowCount:rowEls.length,rows};
+}
+document.getElementById('rowmap').onclick=async()=>{
+ set('正在映射 BC Lines 数据行（只读）…');
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:probeBcGridRows});
+  const result={schema:'roxy-bc-row-map-v1',mode:'read_only',frames:frames.map(f=>({frameId:f.frameId,...f.result}))};
+  const json=JSON.stringify(result,null,2);
+  set('商品行列映射：\n'+json);
+  try{await navigator.clipboard.writeText(json)}catch(_){}
+ }catch(e){set('商品行映射失败：'+e.message)}
+};
