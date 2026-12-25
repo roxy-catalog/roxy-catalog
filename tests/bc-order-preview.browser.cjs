@@ -50,6 +50,26 @@ const path = require('node:path');
     });
     await page.locator('#bcPreviewBtn').click();
     assert.match(await page.locator('#bcPreviewSummary').innerText(), /2 EA、24 PK/);
+    // Load the real catalog HTML, not only the isolated fixture.
+    const fs = require('node:fs');
+    const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    const fullPage = await browser.newPage();
+    const fullPageErrors = [];
+    fullPage.on('pageerror', e => fullPageErrors.push(e.message));
+    // Avoid external network or BC access; the script is loaded explicitly below.
+    await fullPage.route('**/*', route => route.abort());
+    await fullPage.setContent(html.replace(/<script src="bc-order-preview\\.js" defer><\\/script>/, ''));
+    await fullPage.addScriptTag({ path: path.join(__dirname, '..', 'bc-order-preview.js') });
+    assert.equal(await fullPage.locator('#bcPreviewBtn').count(), 1);
+    await fullPage.evaluate(() => {
+      window.currentCustomer = () => ({ no: '100139', name: 'Integration Test' });
+      window.orderRows = () => [{ p: { sku: '105059A', name_en: 'Product' }, qty: 1, unit: 'CS' }];
+    });
+    await fullPage.locator('#bcPreviewBtn').evaluate(el => el.click());
+    const fullResult = JSON.parse(await fullPage.locator('#bcPreviewJson').inputValue());
+    assert.equal(fullResult.valid, true);
+    assert.equal(fullResult.preview.simulationOnly, true);
+    await fullPage.close();
     assert.deepEqual(errors, []);
     console.log('Chromium smoke test passed: preview, data, invalidation, no page errors');
   } finally {
