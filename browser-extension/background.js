@@ -11,7 +11,7 @@ function ordered(work) {
 
 const extensionPopup = sender => sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('popup.html');
 const sameDocument = sender => active && sender.tab?.id === active.tabId && sender.documentId === active.documentId;
-const runMessages = new Set(['ROXY_FILL_GATE', 'ROXY_FILL_PROGRESS']);
+const runMessages = new Set(['ROXY_FILL_GATE', 'ROXY_FILL_PROGRESS', 'ROXY_FILL_VERIFY_SAVED']);
 
 function authorizedTab(tab) {
   if (!tab?.url || !tab.active) return false;
@@ -58,12 +58,58 @@ async function waitForForeground(run) {
   throw Error(run.reason || 'BC 窗口没有回到前台，尚未填写。请切到 BC 后重试。');
 }
 
-async function launch(run, cartCustomer) {
+function quoteViewUrl(value) {
+  const url = new URL(value);
+  if (!url.searchParams.get('bookmark')) return null;
+  // BC expects the original percent-encoding of the company name. Rebuilding
+  // the whole query with URLSearchParams can turn its spaces into plus signs.
+  const fields = url.search.slice(1).split('&').filter(field => !/^mode=/i.test(field));
+  return url.origin + url.pathname + '?' + fields.concat('mode=View').join('&');
+}
+
+async function verifySavedLine(run, sku) {
+  const line = run.lines.find(entry => entry.sku === sku);
+  const viewUrl = quoteViewUrl(run.url);
+  if (!line || !run.touched.has(sku) || !viewUrl || !await foreground(run)) return { state: 'unavailable' };
+  const view = await chrome.tabs.create({ url: viewUrl, windowId: run.windowId, active: false });
+  try {
+    // Read only from a newly opened document. Never dispatch a filling command
+    // there, overwrite a line, or repeat the original mutation.
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (!await foreground(run)) return { state: 'unavailable' };
+      const tab = await chrome.tabs.get(view.id);
+      if (tab.active) return { state: 'unavailable' };
+      if (tab.status === 'complete' && tab.url === viewUrl) {
+        let frames;
+        try {
+          frames = await chrome.scripting.executeScript({
+            target: { tabId: view.id, allFrames: true }, files: ['fill.js']
+          });
+        } catch { frames = []; }
+        const candidates = frames.filter(frame => frame.result?.ready && frame.documentId);
+        if (candidates.length === 1) {
+          return await chrome.tabs.sendMessage(view.id, {
+            type: 'ROXY_FILL_READ_SAVED', line, customer: run.customer
+          }, { documentId: candidates[0].documentId }) || { state: 'unavailable' };
+        }
+        if (candidates.length > 1) return { state: 'unavailable' };
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    return { state: 'unavailable' };
+  } finally {
+    // If the user deliberately activated the view, leave that tab open.
+    const tab = await chrome.tabs.get(view.id).catch(() => null);
+    if (tab && !tab.active) await chrome.tabs.remove(view.id).catch(() => {});
+  }
+}
+
+async function launch(run) {
   try {
     await waitForForeground(run);
     run.waitingForFocus = false;
     const result = await chrome.tabs.sendMessage(run.tabId, {
-      type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: cartCustomer
+      type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: run.customer
     }, { documentId: run.documentId });
     await ordered(() => finish(run, result || { ok: false, error: '框架未返回结果。' }));
   } catch (error) {
@@ -89,13 +135,13 @@ async function prepare(message) {
     throw Error('找不到唯一的报价单 Lines 网格及空白行。请检查诊断或 BC 的编辑状态。');
   }
   active = { id: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId, url: tab.url,
-    documentId: candidates[0].documentId, lines, touched: new Set(), cancelled: false, waitingForFocus: true };
+    documentId: candidates[0].documentId, lines, customer: cart.customerNumber, touched: new Set(), cancelled: false, waitingForFocus: true };
   const run = active;
   try {
     const needsFocus = !await foreground(run);
     await saveReport({ state: 'running', quote, total: lines.length, completed: 0,
       stage: needsFocus ? 'foreground' : 'preflight' });
-    return { run, cartCustomer: cart.customerNumber, needsFocus };
+    return { run, needsFocus };
   } catch (error) {
     await finish(run, { ok: false, error: error.message });
     throw error;
@@ -139,9 +185,9 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const type = message?.type;
   if (extensionPopup(sender) && type === 'ROXY_FILL_START') {
-    ordered(() => prepare(message)).then(({ run, cartCustomer, needsFocus }) => {
+    ordered(() => prepare(message)).then(({ run, needsFocus }) => {
       respond({ ok: true, needsFocus });
-      launch(run, cartCustomer).catch(console.error);
+      launch(run).catch(console.error);
     }, error => respond({ ok: false, error: error.message }));
     return true;
   }
@@ -162,6 +208,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return;
   }
   if (!runMessages.has(type) || !sameDocument(sender) || message.runId !== active.id) return;
+  if (type === 'ROXY_FILL_VERIFY_SAVED') {
+    verifySavedLine(active, message.sku).then(respond, () => respond({ state: 'unavailable' }));
+    return true;
+  }
   ordered(async () => {
     if (!sameDocument(sender) || message.runId !== active.id) return { ok: false };
     if (type === 'ROXY_FILL_PROGRESS') {

@@ -20,6 +20,9 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
   if (sessionReport) session.fillReport = sessionReport;
   const local = {};
   const messages = [];
+  const opened = [];
+  const closed = [];
+  let reader;
   let onMessage;
   let onActivated;
   let complete;
@@ -35,12 +38,20 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
     runtime: { id: 'extension', getURL: id => 'chrome-extension://extension/' + id,
       onMessage: { addListener: fn => { onMessage = fn; } } },
     tabs: {
-      async query() { return [tab]; }, async get() { return tab; },
+      async query() { return [tab]; },
+      async get(id) { return id === tab.id ? tab : reader; },
+      async create(options) {
+        opened.push(options);
+        reader = { ...options, id: 9, status: 'complete' };
+        return reader;
+      },
+      async remove(id) { closed.push(id); },
       onActivated: { addListener: fn => { onActivated = fn; } },
       onRemoved: { addListener() {} }, onUpdated: { addListener() {} },
       sendMessage(id, message, target) {
         messages.push({ id, message, target });
         if (message.type === 'ROXY_FILL_CANCEL') return Promise.resolve({ ok: true });
+        if (message.type === 'ROXY_FILL_READ_SAVED') return Promise.resolve({ state: 'verified' });
         started();
         return new Promise(resolve => { complete = resolve; });
       }
@@ -52,7 +63,8 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
       async executeScript(options) {
         assert.equal(options.target.allFrames, true);
         assert.deepEqual([...options.files], ['fill.js']);
-        return candidates.map(documentId => ({ documentId, result: { ready: true, blankRows: 1 } }));
+        const documents = options.target.tabId === reader?.id ? ['saved-frame'] : candidates;
+        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1 } }));
       }
     }
   };
@@ -63,7 +75,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
       if (wait !== true) resolve(undefined);
     });
   }
-  return { send, tab, session, local, messages, dispatched, finish: result => complete(result),
+  return { send, tab, session, local, messages, opened, closed, dispatched, finish: result => complete(result),
     activate: data => onActivated(data), focus: windowId => { focused = windowId === tab.windowId; focusChange(windowId); } };
 }
 
@@ -135,4 +147,31 @@ test('changing windows during the focus handoff stops before any BC input', asyn
   assert.equal(system.session.fillReport.state, 'stopped');
   assert.equal(system.messages.some(({ message }) => message.type === 'ROXY_FILL_RUN'), false);
   assert.deepEqual(system.local, {});
+});
+
+test('reopens only a touched line in an inactive, independently pinned read-only view', async () => {
+  const activeUrl = url + '&company=Demo%20Company&bookmark=item%2B1&mode=Edit';
+  const system = harness({ activeUrl });
+  assert.equal((await system.send(start)).ok, true);
+  await system.dispatched;
+  const { runId } = system.messages[0].message;
+  const read = { type: 'ROXY_FILL_VERIFY_SAVED', runId, sku: '101001A' };
+  assert.equal((await system.send(read, sender('quote-frame'))).state, 'unavailable');
+  assert.equal((await system.send(gate(runId), sender('quote-frame'))).ok, true);
+  assert.equal(await system.send(read, sender('untrusted-frame')), undefined);
+  assert.equal(system.opened.length, 0);
+
+  assert.equal((await system.send(read, sender('quote-frame'))).state, 'verified');
+  assert.deepEqual(system.opened.map(options => ({ ...options })), [
+    { url: url + '&company=Demo%20Company&bookmark=item%2B1&mode=View', windowId: 3, active: false }
+  ]);
+  assert.deepEqual(system.closed, [9]);
+  const readerMessages = system.messages.filter(entry => entry.id === 9);
+  assert.equal(readerMessages.length, 1);
+  assert.equal(readerMessages[0].message.type, 'ROXY_FILL_READ_SAVED');
+  assert.equal(readerMessages[0].target.documentId, 'saved-frame');
+  assert.equal(readerMessages[0].message.line.quantity, 2);
+  assert.equal(readerMessages[0].message.customer, '100139');
+  system.finish({ ok: true, completed: 1 });
+  await system.send({ type: 'ROXY_FILL_STATUS' });
 });

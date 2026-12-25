@@ -39,7 +39,7 @@ let captureId;
 
 const stages = {
   foreground: '等待 BC 回到前台', preflight: '预检', empty_row: '寻找空白行', type: '检查商品类型', item_lookup: '查找商品',
-  selection: '核对商品选择', unit: '核对单位', quantity: '填写并校验数量', verified: '当前行已核对', done: '填写完成'
+  selection: '核对商品选择', unit: '核对单位', quantity: '填写并校验数量', readback: '读取 BC 已保存的商品行', verified: '当前行已核对', done: '填写完成'
 };
 
 async function render() {

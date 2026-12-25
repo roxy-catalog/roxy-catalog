@@ -6,7 +6,9 @@ const { chromium } = require('playwright');
 
 const origin = 'https://businesscentral.dynamics.com';
 const frameUrl = origin + '/test-tenant/Production?page=9300';
-const shellUrl = origin + '/test-tenant/Production?page=41';
+const shellUrl = origin + '/test-tenant/Production?company=Demo%20Company&page=41&bookmark=test';
+const viewUrl = shellUrl + '&mode=View';
+const savedFrameUrl = frameUrl + '&mode=View';
 const extensionScript = path.join(__dirname, '..', 'browser-extension', 'fill.js');
 
 // The lookup and Lines headers are separate tables from their data rows, matching
@@ -56,7 +58,7 @@ function fixture(mode) {
         const cell = row.cells[index];
         cell.replaceChildren();
         if (i === active) createEditor(cell, field, data, field === 'type' && mode !== 'type' ? 'Item' : '');
-        else cell.textContent = data[field] || '';
+        else cell.textContent = mode === 'stale display' && i === 1 && field === 'qty' ? '' : data[field] || '';
       });
     }
     function createEditor(cell, field, data, fallback) {
@@ -70,6 +72,13 @@ function fixture(mode) {
         });
       }
       if (field === 'type') el.onchange = () => { data.type = el.value; };
+      let nativeInput = false;
+      if (field === 'qty') el.oninput = event => {
+        if (event.isTrusted) {
+          nativeInput = true;
+          interactions.push('native:' + el.value);
+        }
+      };
       if (field === 'qty') el.onchange = () => {
         interactions.push('qty:' + el.value);
         if (mode === 'quantity') {
@@ -78,7 +87,7 @@ function fixture(mode) {
           alert.setAttribute('role', 'alert');
           alert.textContent = 'Quantity exceeds limit';
           document.body.append(alert);
-        } else if (mode !== 'tab required') data.qty = el.value;
+        } else if (mode !== 'tab required' && nativeInput) data.qty = el.value;
       };
       if (field === 'qty') el.onkeydown = event => {
         if (mode === 'tab required' && event.key === 'Tab' && event.keyCode === 9 && document.activeElement === el) {
@@ -124,7 +133,16 @@ function fixture(mode) {
     </script>`;
 }
 
-async function packagedExtension() {
+function savedFixture(line) {
+  const fields = ['', 'Item', '', line.item, line.description, '', line.qty, line.unit];
+  return fixture('success').split('<script>')[0]
+    .replace('<label for="customer">Customer No.</label><input id="customer" value="100139">',
+      '<span id="customerlbl">Customer No.</span><span id="customeree">100139</span>')
+    .replace('<tbody id="rows"></tbody>',
+      '<tbody><tr>' + fields.map(value => '<td>' + (value || '') + '</td>').join('') + '</tr></tbody>');
+}
+
+async function packagedExtension(mode, savedQuantity) {
   const extension = path.dirname(extensionScript);
   const context = await chromium.launchPersistentContext('', {
     channel: 'chromium',
@@ -136,7 +154,23 @@ async function packagedExtension() {
     const popupUrl = 'chrome-extension://' + new URL(worker.url()).host + '/popup.html';
     const catalogUrl = 'https://raw.githack.com/roxy-catalog/roxy-catalog/fixture/index.html';
     const browserPreviewJs = path.join(__dirname, '..', 'bc-order-preview.js');
-    await context.route('https://**/*', route => {
+    let quoteFrame;
+    if (mode === 'stale display') {
+      // Chrome can start an extension-created tab's first network request
+      // before Playwright attaches. Reserve a blank, already routed target and
+      // let the actual extension navigate and inspect it in the background.
+      const reader = await context.newPage();
+      await reader.goto('about:blank#saved-quote-fixture');
+      await worker.evaluate(async () => {
+        const [readerTab] = (await chrome.tabs.query({})).filter(tab => tab.url === 'about:blank#saved-quote-fixture');
+        chrome.tabs.create = options => {
+          if (options.active !== false || options.windowId !== readerTab.windowId) throw Error('Expected an inactive reader tab');
+          return chrome.tabs.update(readerTab.id, { url: options.url });
+        };
+      });
+    }
+    let reads = 0;
+    await context.route('https://**/*', async route => {
       const url = route.request().url();
       if (url === catalogUrl) return route.fulfill({ path: path.join(__dirname, '..', 'index.html'), contentType: 'text/html' });
       if (url === catalogUrl.replace('index.html', 'bc-order-preview.js')) {
@@ -144,7 +178,18 @@ async function packagedExtension() {
       }
       if (url === shellUrl) return route.fulfill({ contentType: 'text/html',
         body: '<title>Sales Quote - Q00000109 (LIVE)</title><iframe src="' + frameUrl + '" style="width:1100px;height:580px"></iframe>' });
-      if (url === frameUrl) return route.fulfill({ contentType: 'text/html', body: fixture('success') });
+      if (url === frameUrl) return route.fulfill({ contentType: 'text/html', body: fixture(mode) });
+      if (url === viewUrl) {
+        reads += 1;
+        return route.fulfill({ contentType: 'text/html',
+          body: '<iframe src="' + savedFrameUrl + '" style="width:1100px;height:580px"></iframe>' });
+      }
+      if (url === savedFrameUrl) {
+        const line = await quoteFrame.evaluate(() => window.readFixture().model[1]);
+        assert.equal(line.qty, '2');
+        return route.fulfill({ contentType: 'text/html',
+          body: savedFixture({ ...line, qty: savedQuantity ? line.qty : '' }) });
+      }
       return route.abort();
     });
     await context.addInitScript(({ catalogUrl }) => {
@@ -169,7 +214,7 @@ async function packagedExtension() {
     const quote = await context.newPage();
     await quote.goto(shellUrl);
     await quote.bringToFront();
-    const targetFrame = quote.frames().find(item => item.url() === frameUrl);
+    quoteFrame = quote.frames().find(item => item.url() === frameUrl);
     await popup.locator('#inspect').evaluate(button => button.click());
     await popup.getByText('已识别报价单框架和空白行。此次检查只读。', { exact: false }).waitFor({ timeout: 5000 });
     const status = await popup.locator('#status').innerText();
@@ -180,17 +225,23 @@ async function packagedExtension() {
     assert.equal(report.frames.find(frame => frame.frameId === 0).quote, false);
     assert.equal(report.frames.find(frame => frame.frameId !== 0).quote, true);
     assert.doesNotMatch(status, /100139|101103A|https:\/\/|Q00000109/);
-    assert.deepEqual(await targetFrame.evaluate(() => window.readFixture().interactions), []);
+    assert.deepEqual(await quoteFrame.evaluate(() => window.readFixture().interactions), []);
     await popup.locator('#confirm').evaluate(box => box.click());
     await popup.locator('#start').evaluate(button => button.click());
-    await popup.getByText('填写完成 · 1/1 行已核对').waitFor({ timeout: 14000 }).catch(async error => {
+    const resultText = savedQuantity ? '填写完成 · 1/1 行已核对' : 'saved_line_mismatch';
+    await popup.getByText(resultText, { exact: false }).waitFor({ timeout: 25000 }).catch(async error => {
       console.error('popup status:', await popup.locator('#status').innerText(), await popup.locator('#runOutput').innerText());
       throw error;
     });
-    const frame = quote.frames().find(item => item.url() === frameUrl);
-    assert.equal(await frame.evaluate(() => window.readFixture().model[1].qty), '2');
-    assert.equal(await frame.evaluate(() => window.readFixture().model[1].unit), 'PK');
-    console.log('PASS packaged MV3: Catalog bridge, popup, background, pinned BC iframe');
+    const { model, interactions } = await quoteFrame.evaluate(() => window.readFixture());
+    assert.equal(model[1].qty, '2');
+    assert.equal(model[1].unit, 'PK');
+    assert.ok(interactions.includes('native:2'), 'quantity must fire native input');
+    assert.equal(reads, mode === 'stale display' ? 1 : 0);
+    assert.ok(!context.pages().some(page => page.url() === viewUrl));
+    console.log('PASS packaged MV3: ' + (mode === 'success'
+      ? 'Catalog bridge, popup, background, pinned BC iframe'
+      : savedQuantity ? 'independent saved quantity readback' : 'saved blank quantity stops the run'));
   } finally { await context.close(); }
 }
 
@@ -265,5 +316,7 @@ async function packagedExtension() {
       } finally { await page.close(); }
     }
   } finally { await browser.close(); }
-  await packagedExtension();
+  await packagedExtension('success', true);
+  await packagedExtension('stale display', true);
+  await packagedExtension('stale display', false);
 })().catch(error => { console.error(error); process.exitCode = 1; });

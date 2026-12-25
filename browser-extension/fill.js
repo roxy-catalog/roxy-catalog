@@ -107,7 +107,14 @@
       const labelsFor = [...(input.labels || []), ...ids.map(id => document.getElementById(id)), companion];
       return matches(input.getAttribute('aria-label'), labels) || labelsFor.some(label => matches(label?.textContent, labels));
     });
-    return one(labelled)?.value?.trim() || '';
+    const controls = new Set(labelled);
+    for (const label of shown(scope, '[id$="lbl"]')) {
+      if (!matches(label.textContent, labels)) continue;
+      const control = document.getElementById(label.id.slice(0, -3) + 'ee');
+      if (visible(control) && scope.contains(control)) controls.add(control);
+    }
+    const control = one([...controls]);
+    return clean(control?.matches(editorSelector) ? control.value : control?.innerText);
   }
 
   function inspect() {
@@ -120,6 +127,29 @@
       childIframeCount: document.querySelectorAll('iframe').length,
       readOnly: true
     };
+  }
+
+  function numericQuantity(value) {
+    const raw = clean(value);
+    return /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.0+)?$/.test(raw) ? Number(raw.replaceAll(',', '')) : null;
+  }
+
+  function readSavedLine(line, expectedCustomer) {
+    const scope = card();
+    const context = scope && findGrid(scope);
+    if (!context) return { state: 'unavailable' };
+    if (customer(scope) !== expectedCustomer) return { state: 'customer_unverified' };
+    const rows = dataRows(context.grid).filter(row => key(readRow(context, row).item) === key(line.sku));
+    if (rows.length > 1) return { state: 'duplicate' };
+    if (!rows.length) return { state: 'not_visible' };
+    const quantityCell = cell(rows[0], context.fields.quantity);
+    if (!quantityCell || shown(quantityCell, '[contenteditable="true"],' + editorSelector).some(input =>
+      !input.disabled && !input.readOnly && input.getAttribute('aria-readonly') !== 'true' &&
+      input.getAttribute('aria-disabled') !== 'true')) return { state: 'unavailable' };
+    const saved = readRow(context, rows[0]);
+    const quantity = numericQuantity(saved.quantity);
+    const matches = key(saved.type) === 'ITEM' && saved.description && quantity === line.quantity && key(saved.unit) === key(line.unit);
+    return matches ? { state: 'verified' } : { state: 'mismatch', quantity, unitMatches: key(saved.unit) === key(line.unit) };
   }
 
   function itemPickerTable(table) {
@@ -189,9 +219,22 @@
     input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
   }
 
+  function enterQuantity(input, quantity) {
+    const text = String(quantity);
+    // Prefer the browser editing pipeline: BC can distinguish a typed change
+    // from a JavaScript property assignment. This command never uses the clipboard.
+    input.select();
+    let inserted = false;
+    try { inserted = document.execCommand('insertText', false, text); } catch {}
+    if (!inserted || input.value !== text) {
+      setInput(input, text);
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-  async function fill(lines, cartCustomer, gate, report, aborted, timing = {}) {
+  async function fill(lines, cartCustomer, gate, report, aborted, timing = {}, readBack) {
     const waitMs = timing.waitMs ?? 6500;
     const stableMs = timing.stableMs ?? 500;
     const pollMs = timing.pollMs ?? 70;
@@ -396,8 +439,7 @@
           if (!found || key(readRow(context, found).unit) !== key(line.unit)) throw problem('row_changed', '写数量前无法确认商品和单位。');
           const quantity = beginEditor(found, 'quantity');
           if (!quantity || !owned(found, 'quantity', quantity)) throw problem('quantity_editor', '数量列不可编辑。');
-          setInput(quantity, String(line.quantity));
-          quantity.dispatchEvent(new Event('change', { bubbles: true }));
+          enterQuantity(quantity, line.quantity);
           return quantity;
         }, current);
 
@@ -416,36 +458,51 @@
           }
         }, current);
 
-        await until(() => {
-          const found = one(rowsFor(current));
-          return found && document.activeElement !== input &&
-            Number((readRow(context, found).quantity || '').replaceAll(',', '')) === line.quantity
-            ? { fingerprint: 'quantity-exited' } : null;
-        }, 'quantity_unverified', 'BC 未能退出数量编辑框并保留填写的值。', () => one(rowsFor(current)));
+        try {
+          await until(() => {
+            const found = one(rowsFor(current));
+            return found && document.activeElement !== input &&
+              numericQuantity(readRow(context, found).quantity) === line.quantity
+              ? { fingerprint: 'quantity-exited' } : null;
+          }, 'quantity_unverified', 'BC 未能退出数量编辑框并保留填写的值。', () => one(rowsFor(current)));
 
-        await guarded(() => {
-          const found = one(rowsFor(current));
-          if (!found) throw problem('row_changed', '数量校验期间目标行已变化。');
-          check(found);
-          const rows = dataRows(context.grid);
-          const next = rows.slice(rows.indexOf(found) + 1).find(candidate => blank(context, candidate));
-          if (next) beginEditor(next, 'type');
-          if (document.activeElement === input) input.blur();
-        }, current);
+          await guarded(() => {
+            const found = one(rowsFor(current));
+            if (!found) throw problem('row_changed', '数量校验期间目标行已变化。');
+            check(found);
+            const rows = dataRows(context.grid);
+            const next = rows.slice(rows.indexOf(found) + 1).find(candidate => blank(context, candidate));
+            if (next) beginEditor(next, 'type');
+            if (document.activeElement === input) input.blur();
+          }, current);
 
-        await until(() => {
-          const found = one(rowsFor(current));
-          if (!found) return null;
-          const data = readRow(context, found);
-          // A read-only cell after leaving the row is stronger evidence than our own input value.
-          const displayQty = !editor(cell(found, context.fields.quantity));
-          const recorded = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.0+)?$/.test(data.quantity || '') &&
-            Number(data.quantity.replaceAll(',', '')) === line.quantity;
-          const busy = shown(scope, '[aria-busy="true"],[role="status"],[aria-live]').some(node =>
-            node.getAttribute('aria-busy') === 'true' || /^(saving|not saved|正在保存|未保存)[.…]*$/i.test(clean(node.innerText)));
-          return displayQty && recorded && !busy && data.description && key(data.type) === 'ITEM' && key(data.unit) === key(line.unit)
-            ? { fingerprint: JSON.stringify(data) } : null;
-        }, 'quantity_unverified', '未能在退出商品行后确认数量、单位和 BC 校验结果。', () => one(rowsFor(current)));
+          await until(() => {
+            const found = one(rowsFor(current));
+            if (!found) return null;
+            const data = readRow(context, found);
+            // A read-only cell after leaving the row is stronger evidence than our own input value.
+            const displayQty = !editor(cell(found, context.fields.quantity));
+            const recorded = numericQuantity(data.quantity) === line.quantity;
+            const busy = shown(scope, '[aria-busy="true"],[role="status"],[aria-live]').some(node =>
+              node.getAttribute('aria-busy') === 'true' || /^(saving|not saved|正在保存|未保存)[.…]*$/i.test(clean(node.innerText)));
+            return displayQty && recorded && !busy && data.description && key(data.type) === 'ITEM' && key(data.unit) === key(line.unit)
+              ? { fingerprint: JSON.stringify(data) } : null;
+          }, 'quantity_unverified', '未能在退出商品行后确认数量、单位和 BC 校验结果。', () => one(rowsFor(current)));
+        } catch (error) {
+          if (error.code !== 'quantity_unverified' || !readBack) throw error;
+          stage = 'readback';
+          await report({ stage, completed, sku: current });
+          const receipt = await readBack(current);
+          check();
+          if (receipt?.state === 'mismatch') {
+            const saved = receipt.quantity === null ? '空白' : String(receipt.quantity);
+            const unit = receipt.unitMatches ? '' : '，单位也与购物车不一致';
+            throw problem('saved_line_mismatch', '独立只读视图读回数量 ' + saved + unit + '。已停止，请核对该行。');
+          }
+          if (receipt?.state !== 'verified') {
+            throw problem('readback_unverified', '独立只读视图未能唯一核对已保存行。请先在 BC 查看，勿重填。');
+          }
+        }
         completed += 1;
         await report({ stage: 'verified', completed, sku: current });
       }
@@ -463,6 +520,10 @@
       respond({ ok: true });
       return;
     }
+    if (message?.type === 'ROXY_FILL_READ_SAVED') {
+      respond(readSavedLine(message.line, message.customer));
+      return;
+    }
     if (message?.type !== 'ROXY_FILL_RUN') return;
     if (stop) { respond({ ok: false, error: '当前框架已有填写任务。' }); return; }
     let cancelled = false;
@@ -473,7 +534,8 @@
     document.addEventListener('keydown', onHuman, true);
     const send = info => chrome.runtime.sendMessage({ ...info, runId: message.runId });
     fill(message.lines, message.customer, async sku => (await send({ type: 'ROXY_FILL_GATE', sku }))?.ok,
-      progress => send({ type: 'ROXY_FILL_PROGRESS', progress }), () => cancelled)
+      progress => send({ type: 'ROXY_FILL_PROGRESS', progress }), () => cancelled, undefined,
+      sku => send({ type: 'ROXY_FILL_VERIFY_SAVED', sku }))
       .then(respond)
       .finally(() => {
         window.removeEventListener('pagehide', stop);
