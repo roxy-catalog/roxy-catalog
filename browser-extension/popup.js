@@ -425,3 +425,56 @@ document.getElementById('workflowpreview').onclick=async()=>{
   set('订单流程预览：\n'+JSON.stringify(result,null,2));
  }catch(e){set('预览失败：'+e.message)}
 };
+
+
+// Explicitly authorized, single-field test on Q00000109 only.
+// Never blurs, presses Enter/Tab, saves, submits, or navigates.
+function writeOneBcTestField(field,value){
+ const quote='Q00000109';
+ const visibleText=document.body?.innerText||'';
+ if(!visibleText.includes(quote))return {ok:false,reason:'quote_not_visible'};
+ const table=[...document.querySelectorAll('table')][4],grid=table?.closest('[role="grid"]');
+ if(!table||!grid)return {ok:false,reason:'grid_missing'};
+ const columns={type:[2,'type','combobox'],item:[4,'no.','combobox'],quantity:[8,'quantity','textbox'],unit:[9,'unit of measure code','combobox']};
+ const norm=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+ const heads=[...table.querySelectorAll('th')];
+ if(!Object.values(columns).every(([i,label])=>heads.some(h=>h.cellIndex===i&&norm(h.getAttribute('aria-label')||h.textContent)===label)))
+  return {ok:false,reason:'header_guard'};
+ const rows=[...grid.querySelectorAll('[role="row"]')].filter(r=>!table.contains(r));
+ const candidates=[];
+ for(const row of rows){
+  const cells=[...row.querySelectorAll('td')].filter(c=>c.closest('[role="row"]')===row);
+  if(cells.length!==63)continue;
+  const inputs={};let valid=true;
+  for(const [key,[i,,role]] of Object.entries(columns)){
+   const cell=cells.find(c=>c.cellIndex===i);
+   const list=cell?[...cell.querySelectorAll('input')].filter(e=>e.type==='text'&&!e.disabled&&!e.readOnly&&e.getClientRects().length>0&&e.getAttribute('role')===role):[];
+   if(list.length!==1){valid=false;break}inputs[key]=list[0];
+  }
+  if(valid)candidates.push(inputs);
+ }
+ if(candidates.length!==1)return {ok:false,reason:'editable_row_not_unique',count:candidates.length};
+ const input=candidates[0][field];
+ if(!input)return {ok:false,reason:'invalid_field'};
+ // Avoid overwriting existing content; do not export its value.
+ if(input.value.trim()!=='')return {ok:false,reason:'field_not_empty'};
+ const nativeSetter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;
+ if(!nativeSetter)return {ok:false,reason:'native_setter_missing'};
+ nativeSetter.call(input,value);
+ input.dispatchEvent(new Event('input',{bubbles:true}));
+ return {ok:true,field,action:'input_event_only',noSave:true,noSubmit:true};
+}
+document.getElementById('singlewrite').onclick=async()=>{
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('必须打开 BC Q00000109');
+  const field=document.getElementById('testfield').value;
+  const value=document.getElementById('testvalue').value.trim();
+  if(!value||value.length>60)throw Error('请输入 1–60 字符的测试值');
+  if(!confirm('确认在生产报价单 Q00000109 的当前空白商品行填写 '+field+'？仅触发输入事件，不提交、不转换订单。'))return;
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:writeOneBcTestField,args:[field,value]});
+  const successes=frames.filter(f=>f.result?.ok);
+  set(JSON.stringify({schema:'roxy-bc-single-field-write-v1',successCount:successes.length,
+   frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
+ }catch(e){set('单字段测试未执行：'+e.message)}
+};
