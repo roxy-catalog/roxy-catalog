@@ -58,7 +58,7 @@ const path = require('node:path');
     fullPage.on('pageerror', e => fullPageErrors.push(e.message));
     // Avoid external network or BC access; the script is loaded explicitly below.
     await fullPage.route('**/*', route => route.abort());
-    await fullPage.setContent(html.replace(/<script src="bc-order-preview\\.js" defer><\\/script>/, ''));
+    await fullPage.setContent(html.replace('<script src="bc-order-preview.js" defer></script>', ''), { waitUntil: 'domcontentloaded' });
     await fullPage.addScriptTag({ path: path.join(__dirname, '..', 'bc-order-preview.js') });
     assert.equal(await fullPage.locator('#bcPreviewBtn').count(), 1);
     await fullPage.evaluate(() => {
