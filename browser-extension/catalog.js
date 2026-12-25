@@ -4,6 +4,7 @@
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.type !== 'ROXY_CATALOG_CAPTURE') return;
   let finished = false;
+  let timer;
   const finish = result => {
     if (finished) return;
     finished = true;
@@ -24,7 +25,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       tsv:data.lines.map(l=>['Item','',l.sku,'',l.quantity,l.unit].join('\t')).join('\n')});
   };
   document.addEventListener('roxy-bc-extension-response',onResult);
-  const timer=setTimeout(()=>finish({ok:false,error:'当前 Catalog 不支持扩展读取，请刷新测试版网页'}),3000);
+  timer=setTimeout(()=>finish({ok:false,error:'当前 Catalog 不支持扩展读取，请刷新测试版网页'}),3000);
   document.dispatchEvent(new Event('roxy-bc-extension-request'));
   return true;
 });
