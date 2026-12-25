@@ -29,3 +29,24 @@ document.getElementById('copy').onclick=async()=>{
     set('已复制 '+cart.lines.length+' 行。请在 BC Sales Quote 的 Type 单元格粘贴。');
   }catch(e){set('复制失败：'+e.message)}
 };
+
+document.getElementById('diagnostic').onclick=async()=>{
+  try {
+    const t=await tab();
+    if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请先打开 BC Sales Quote');
+    const r=await chrome.tabs.sendMessage(t.id,{type:'ROXY_BC_INSPECT'});
+    if(!r?.ok)throw Error(r?.error||'诊断失败');
+    // Whitelist structural metadata only. Never include URL, customer numbers, field values, tokens or cart.
+    const safe={
+      schema:'roxy-bc-dom-diagnostic-v1',mode:r.mode,
+      quote:!!r.quote,order:!!r.order,gridCount:r.gridCount,
+      visibleControls:r.visibleControls,matchedFieldCounts:r.matchedFieldCounts,
+      typeCellCandidates:r.typeCellCandidates,iframeCount:r.iframeCount,
+      editableGridCount:r.editableGridCount,
+      // Header labels may contain business data in customized tenants; omit them from export.
+      columnHeaderCount:Array.isArray(r.columnHeaders)?r.columnHeaders.length:0
+    };
+    await navigator.clipboard.writeText(JSON.stringify(safe,null,2));
+    set('已复制不含字段值和网址的页面结构诊断。可将结果发给开发者，用于定位 BC 表单。');
+  }catch(e){set('诊断失败：'+e.message)}
+};
