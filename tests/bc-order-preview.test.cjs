@@ -15,7 +15,9 @@ function run(customer, rows) {
   const output = { value: '' };
   const details = { textContent: '', style: {} };
   const paste = { value: '' };
-  const nodes = { bcPreviewBtn: button, bcPreviewPanel: panel, bcPreviewSummary: summary, bcPreviewJson: output, bcPreviewDetails: details, bcPreviewPaste: paste };
+  const copy = { disabled: true, addEventListener() {} };
+  const copyStatus = { textContent: '' };
+  const nodes = { bcPreviewBtn: button, bcPreviewPanel: panel, bcPreviewSummary: summary, bcPreviewJson: output, bcPreviewDetails: details, bcPreviewPaste: paste, bcPreviewCopy: copy, bcPreviewCopyStatus: copyStatus };
   const window = {};
   const context = {
     window,
@@ -27,7 +29,7 @@ function run(customer, rows) {
   vm.runInNewContext(script, context, { timeout: 1000 });
   assert.equal(typeof click, 'function', 'preview button must register click handler');
   click();
-  return { panel, summary, details, paste, output, window, result: JSON.parse(output.value) };
+  return { panel, summary, details, paste, copy, copyStatus, output, window, result: JSON.parse(output.value) };
 }
 const item = (sku = '105059A', qty = 24, unit = 'PK') => ({ p: { sku, name_en: 'Sample' }, qty, unit });
 
@@ -197,4 +199,14 @@ test('invalid preview cannot expose BC paste rows', () => {
   const { paste, result } = run({ no: '' }, [item()]);
   assert.equal(result.valid, false);
   assert.equal(paste.value, '');
+});
+
+test('copy button enables only after valid order preview', () => {
+  const valid = run({ no: '100139' }, [item()]);
+  const invalid = run({ no: '' }, [item()]);
+  assert.equal(valid.copy.disabled, false);
+  assert.equal(invalid.copy.disabled, true);
+  valid.window.roxyInvalidateBcPreview();
+  assert.equal(valid.copy.disabled, true);
+  assert.equal(valid.paste.value, '');
 });
