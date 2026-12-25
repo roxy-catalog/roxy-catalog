@@ -355,6 +355,7 @@ function saveCustomers(){ localStorage.setItem('roxy_customers', JSON.stringify(
 function currentCustomer(){ return customerStore.customers.find(c=>String(c.id)===String(customerStore.currentId)) || null; }
 function qtyOf(sku){ return Math.max(0, parseInt(quantities[sku]||0,10)||0); }
 function setQty(sku, qty){
+  if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview();
   qty = Math.max(0, Math.min(9999, parseInt(qty,10)||0));
   if(qty>0){ quantities[sku]=qty; selected.add(sku); }
   else { delete quantities[sku]; selected.delete(sku); }
@@ -983,7 +984,7 @@ function initCart(){
     if(del){ setQty(del.getAttribute('data-del'), 0); renderCart(); return; }
     if(handleQtyClick(e)) renderCart();
   });
-  rowsEl.addEventListener('change', e=>{ const sel=e.target.closest('.unit-select'); if(!sel) return; units[sel.getAttribute('data-unit-sku')]=sel.value; saveOrderState(); updateCartSummary(); });
+  rowsEl.addEventListener('change', e=>{ const sel=e.target.closest('.unit-select'); if(!sel) return; units[sel.getAttribute('data-unit-sku')]=sel.value; if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview(); saveOrderState(); updateCartSummary(); });
   rowsEl.addEventListener('input', e=>{
     const input=e.target.closest('.qty-input'); if(!input) return;
     const sku=input.closest('.qty').getAttribute('data-sku');
