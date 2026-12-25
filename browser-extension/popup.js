@@ -152,8 +152,17 @@ function locateBcLineColumns() {
     const fields={},counts={};
     for(const [key,labels] of Object.entries(wanted)){
       const matches=heads.filter(h=>labels.includes(norm(h.getAttribute('aria-label')||h.textContent)));
-      counts[key]=matches.length;
-      if(matches.length===1)fields[key]=matches[0];
+      // BC may expose both a TH and a nested role=columnheader for one column.
+      // Deduplicate by the containing TH cell, never arbitrarily choose distinct columns.
+      const unique=new Map();
+      for(const h of matches){
+        const th=h.closest('th')||h;
+        const index=Number.isInteger(th.cellIndex)?th.cellIndex:null;
+        const identity=index===null?'unknown-'+heads.indexOf(h):String(index);
+        if(!unique.has(identity)||th.tagName==='TH')unique.set(identity,th);
+      }
+      counts[key]=unique.size;
+      if(unique.size===1)fields[key]=[...unique.values()][0];
     }
     const score=Object.keys(fields).length;
     diagnostics.push({tableIndex:index,score,counts,headerCount:heads.length});
