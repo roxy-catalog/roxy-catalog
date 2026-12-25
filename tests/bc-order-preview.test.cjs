@@ -149,3 +149,10 @@ test('quantity edits and UOM edits invalidate an existing preview', () => {
   assert.ok(unitHandler, 'missing cart UOM change handler');
   assert.match(unitHandler[0], /window\.roxyInvalidateBcPreview\(\)/);
 });
+
+test('mixed-unit order summary does not label every quantity as boxes', () => {
+  const { result, summary } = run({ no: '100139' }, [item('105059A', 24, 'PK'), item('106032A', 2, 'EA')]);
+  assert.equal(result.valid, true);
+  assert.match(summary.textContent, /2 行，共 26 个录单单位/);
+  assert.doesNotMatch(summary.textContent, /26 箱/);
+});
