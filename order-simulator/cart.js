@@ -4,10 +4,12 @@
   const actions = document.getElementById('bcPreviewBtn').parentElement;
   const demo = document.createElement('section');
   demo.style.marginBlock = '10px';
-  demo.innerHTML = '<div class="cart-actions"><button type="button" class="btn-main">创建模拟 Sales Order</button></div>' +
+  demo.innerHTML = '<div class="cart-actions"><button type="button" class="btn-main">创建模拟 Sales Order</button>' +
+    '<button type="button" class="btn-soft" hidden>再建一张相同模拟订单</button></div>' +
     '<p role="status" style="font-size:13px">本地模拟 · 使用演示客户和商品。</p>';
   actions.before(demo);
-  const button = demo.querySelector('button');
+  const [button, repeatButton] = demo.querySelectorAll('button');
+  let confirmed;
   const status = demo.querySelector('[role=status]');
   const receiptsKey = 'roxy_simulator_request_ids';
   const activeKey = 'roxy_simulator_active_request';
@@ -21,13 +23,13 @@
     };
   }
 
-  function prepareRequest(snapshot) {
+  function prepareRequest(snapshot, priorRequestId) {
     return navigator.locks.request(receiptsKey, function () {
       const active = JSON.parse(localStorage.getItem(activeKey));
       // A changed cart cannot replace a request whose outcome is still unknown.
       if (active) return { requestId: active.requestId, sameCart: active.snapshot === snapshot };
       const ids = JSON.parse(localStorage.getItem(receiptsKey) || '{}');
-      if (!Object.hasOwn(ids, snapshot)) {
+      if (!Object.hasOwn(ids, snapshot) || (priorRequestId && ids[snapshot] === priorRequestId)) {
         ids[snapshot] = crypto.randomUUID();
         localStorage.setItem(receiptsKey, JSON.stringify(ids));
       }
@@ -55,6 +57,10 @@
     return response.json();
   }
 
+  function awaitingReceipt(result) {
+    return result.status === 'PendingVerification' || result.status === 'Queued';
+  }
+
   async function checkReceipt(requestId) {
     status.textContent = '正在核对原订单…';
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -65,7 +71,7 @@
         });
         if (!response.ok) continue;
         const result = await response.json();
-        if (result.status !== 'PendingVerification') return result;
+        if (!awaitingReceipt(result)) return result;
       } catch {
         // A failed lookup can be repeated without sending another order.
       }
@@ -84,19 +90,29 @@
     }
   }
 
-  button.addEventListener('click', async function () {
+  async function placeOrder({ repeat = false } = {}) {
     const order = cartOrder();
+    const snapshot = JSON.stringify(order);
+    if (repeat && confirmed?.snapshot !== snapshot) {
+      repeatButton.hidden = true;
+      status.textContent = '购物车已变化。确认当前内容后，用「创建模拟 Sales Order」提交。';
+      return;
+    }
+    const priorRequestId = repeat ? confirmed.requestId : undefined;
     button.disabled = true;
+    repeatButton.hidden = true;
     status.textContent = '正在创建模拟订单…';
     try {
-      const { requestId, sameCart } = await prepareRequest(JSON.stringify(order));
+      const { requestId, sameCart } = await prepareRequest(snapshot, priorRequestId);
       let result = { status: 'PendingVerification' };
       if (sameCart) {
         try { result = await submit(order, requestId); } catch {}
       }
-      if (result.status === 'PendingVerification') result = await checkReceipt(requestId);
+      if (awaitingReceipt(result)) result = await checkReceipt(requestId);
       if (result.status === 'Draft' || result.error) await clearActiveRequest(requestId);
       showResult(result);
+      confirmed = result.status === 'Draft' && sameCart ? { requestId, snapshot } : undefined;
+      repeatButton.hidden = !confirmed || JSON.stringify(cartOrder()) !== snapshot;
       if (!sameCart) {
         status.textContent += result.status === 'Draft'
           ? ' 已核对上一张单，当前购物车尚未提交。'
@@ -107,5 +123,8 @@
     } finally {
       button.disabled = false;
     }
-  });
+  }
+
+  button.addEventListener('click', () => placeOrder());
+  repeatButton.addEventListener('click', () => placeOrder({ repeat: true }));
 })();

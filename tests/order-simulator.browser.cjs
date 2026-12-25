@@ -82,6 +82,17 @@ const { createSimulator } = require('../order-simulator/server.cjs');
     assert.match(await page.getByText('已找到模拟订单 SIM-000003').innerText(), /5 行/);
     await submit.click();
     await page.getByText('已创建模拟订单 SIM-000004 · 5 行 · 草稿').waitFor();
+    // Concurrent repeats from tabs that show the same prior receipt share one new order.
+    await anotherTab.reload();
+    await anotherTab.locator('#cartBtn').click();
+    await anotherTab.getByRole('button', { name: '创建模拟 Sales Order' }).click();
+    await anotherTab.getByText('已找到模拟订单 SIM-000004 · 5 行 · 草稿').waitFor();
+    const repeatOrder = tab => tab.getByRole('button', { name: '再建一张相同模拟订单' }).click();
+    await Promise.all([repeatOrder(page), repeatOrder(anotherTab)]);
+    await page.getByText('SIM-000005 · 5 行 · 草稿').waitFor();
+    await anotherTab.getByText('SIM-000005 · 5 行 · 草稿').waitFor();
+    await submit.click();
+    await page.getByText('已找到模拟订单 SIM-000005 · 5 行 · 草稿').waitFor();
     assert.deepEqual(errors, []);
     console.log('Chromium passed: cart, unit validation, downstream timeout, browser response loss, read-only reconciliation');
   } finally {

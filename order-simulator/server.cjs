@@ -81,7 +81,24 @@ function createSimulator(database, options) {
       response.writeHead(status).end(JSON.stringify({ error: message }));
     }
   });
-  server.once('close', () => store.close());
+  let workerTimer;
+  let runningQueue;
+  function resumeQueue() {
+    if (runningQueue) return;
+    runningQueue = store.resumeQueued()
+      .catch(error => console.error('模拟订单队列处理失败', error.message))
+      .finally(() => { runningQueue = undefined; });
+  }
+  server.once('listening', () => {
+    resumeQueue();
+    workerTimer = setInterval(resumeQueue, 2000);
+    workerTimer.unref();
+  });
+  server.once('close', () => {
+    clearInterval(workerTimer);
+    if (runningQueue) runningQueue.finally(() => store.close());
+    else store.close();
+  });
   return server;
 }
 

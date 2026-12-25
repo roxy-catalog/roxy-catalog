@@ -55,6 +55,7 @@ function openOrderStore(filename, { gateway, loseFirstReceipt = false } = {}) {
   const db = new DatabaseSync(filename);
   db.exec(`
     PRAGMA busy_timeout = 5000;
+    BEGIN IMMEDIATE;
     CREATE TABLE IF NOT EXISTS orders (
       id INTEGER PRIMARY KEY,
       request_id TEXT NOT NULL UNIQUE,
@@ -63,18 +64,36 @@ function openOrderStore(filename, { gateway, loseFirstReceipt = false } = {}) {
     CREATE TABLE IF NOT EXISTS order_requests (
       request_id TEXT PRIMARY KEY,
       payload TEXT NOT NULL,
-      order_number TEXT
+      order_number TEXT,
+      dispatch_started INTEGER NOT NULL DEFAULT 1 CHECK (dispatch_started IN (0, 1))
     ) STRICT;
     -- Original simulator databases contain completed orders without request rows.
     INSERT INTO order_requests (request_id, payload, order_number)
       SELECT request_id, payload, printf('SIM-%06d', id) FROM orders WHERE true
       ON CONFLICT(request_id) DO NOTHING;
   `);
-  const reserve = db.prepare(`
-    INSERT INTO order_requests (request_id, payload) VALUES (?, ?)
-    ON CONFLICT(request_id) DO NOTHING RETURNING request_id
+  if (!db.prepare('PRAGMA table_info(order_requests)').all().some(column => column.name === 'dispatch_started')) {
+    // Older undecided requests may have reached the downstream system.
+    db.exec('ALTER TABLE order_requests ADD COLUMN dispatch_started INTEGER NOT NULL DEFAULT 1 CHECK (dispatch_started IN (0, 1))');
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS order_requests_queue ON order_requests (dispatch_started) WHERE order_number IS NULL;
+    COMMIT;
   `);
-  const find = db.prepare('SELECT payload, order_number FROM order_requests WHERE request_id = ?');
+  const reserve = db.prepare(`
+    INSERT INTO order_requests (request_id, payload, dispatch_started) VALUES (?, ?, 0)
+    ON CONFLICT(request_id) DO NOTHING
+  `);
+  const find = db.prepare('SELECT payload, order_number, dispatch_started FROM order_requests WHERE request_id = ?');
+  const claim = db.prepare(`
+    UPDATE order_requests SET dispatch_started = 1
+    WHERE request_id = ? AND dispatch_started = 0 AND order_number IS NULL
+    RETURNING payload
+  `);
+  const queued = db.prepare(`
+    SELECT request_id FROM order_requests
+    WHERE dispatch_started = 0 AND order_number IS NULL ORDER BY rowid LIMIT 20
+  `);
   const recordReceipt = db.prepare('UPDATE order_requests SET order_number = ? WHERE request_id = ? AND order_number IS NULL');
 
   if (!gateway) {
@@ -126,26 +145,39 @@ function openOrderStore(filename, { gateway, loseFirstReceipt = false } = {}) {
 
   async function reconcile(requestId, row) {
     if (row.order_number) return receipt(requestId, row, true);
+    if (!row.dispatch_started) return pending(requestId, 'Queued');
     let downstream;
     try { downstream = await gateway.find(requestId); }
     catch { return pending(requestId); }
     return confirm(requestId, row, downstream, true);
   }
 
-  return {
-    async create(input) {
-      const requestId = requestIdOf(input?.requestId);
-      const payload = JSON.stringify(orderPayload(input));
-      const inserted = reserve.get(requestId, payload);
-      const row = find.get(requestId);
-      if (row.payload !== payload) throw new OrderError(409, '同一个请求编号已经用于另一份订单。');
-      if (!inserted) return reconcile(requestId, row);
+  function enqueue(input) {
+    const requestId = requestIdOf(input?.requestId);
+    const payload = JSON.stringify(orderPayload(input));
+    reserve.run(requestId, payload);
+    if (find.get(requestId).payload !== payload) throw new OrderError(409, '同一个请求编号已经用于另一份订单。');
+    return requestId;
+  }
 
-      // After reservation only this caller may write. An uncertain outcome permits lookup only.
-      let downstream;
-      try { downstream = await gateway.create(requestId, payload); }
-      catch { return pending(requestId); }
-      return confirm(requestId, row, downstream, false);
+  async function dispatch(requestId) {
+    const row = claim.get(requestId);
+    if (!row) return reconcile(requestId, find.get(requestId));
+
+    // Persist the claim before crossing into the downstream system.
+    let downstream;
+    try { downstream = await gateway.create(requestId, row.payload); }
+    catch { return pending(requestId); }
+    return confirm(requestId, row, downstream, false);
+  }
+
+  return {
+    enqueue,
+    async create(input) { return dispatch(enqueue(input)); },
+    async resumeQueued() {
+      for (const { request_id: requestId } of queued.all()) {
+        await dispatch(requestId);
+      }
     },
     async check(value) {
       const requestId = requestIdOf(value);

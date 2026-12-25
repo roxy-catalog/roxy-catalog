@@ -123,7 +123,16 @@ test('concurrent and unresolved requests can only reconcile; mismatched lookup n
   assert.equal((await outstanding).status, 'PendingVerification');
   assert.equal((await store.check(input.requestId)).status, 'PendingVerification');
   assert.equal((await store.create(input)).status, 'PendingVerification');
-  found = { payload: '{}', orderNumber: 'SIM-OTHER' };
+  found = {
+    orderNumber: 'SIM-OTHER',
+    payload: JSON.stringify({
+      customerNumber: input.customerNumber,
+      shipToCode: input.shipToCode,
+      lines: input.lines.map(({ sku, quantity, unit }, index) => ({
+        lineType: 'Item', lineObjectNumber: sku, quantity: index === 0 ? 0 : quantity, unitOfMeasureCode: unit
+      }))
+    })
+  };
   assert.equal((await store.check(input.requestId)).status, 'NeedsReview');
   assert.equal(calls, 1);
 });
@@ -150,5 +159,38 @@ test('existing orders from the previous simulator remain available with the same
     assert.equal((await store.create(order())).orderNumber, 'SIM-000008');
   } finally {
     store.close();
+  }
+});
+
+
+test('HTTP worker resumes a queued order on restart but leaves older ambiguous requests alone', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'roxy-resume-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = join(dir, 'orders.sqlite');
+  const queuedOrder = order();
+  const uncertain = order();
+  const first = openOrderStore(filename, { gateway: {
+    async create() { throw new Error('outcome unknown'); },
+    async find() { return null; }
+  } });
+  try {
+    assert.equal(first.enqueue(queuedOrder), queuedOrder.requestId);
+    assert.equal((await first.check(queuedOrder.requestId)).status, 'Queued');
+    assert.equal((await first.create(uncertain)).status, 'PendingVerification');
+  } finally {
+    first.close();
+  }
+
+  const server = createSimulator(filename).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const check = async request => (await fetch(origin + '/api/simulated-orders/' + request.requestId)).json();
+    const resumed = await check(queuedOrder);
+    assert.equal(resumed.orderNumber, 'SIM-000001');
+    assert.equal(resumed.lines.length, 5);
+    assert.equal((await check(uncertain)).status, 'PendingVerification');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
   }
 });
