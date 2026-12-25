@@ -478,3 +478,34 @@ document.getElementById('singlewrite').onclick=async()=>{
    frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
  }catch(e){set('单字段测试未执行：'+e.message)}
 };
+
+
+// Read-only BC lookup inspector. Does not click, focus, type or read other business fields.
+function inspectBcItemLookup(expected){
+ const quote='Q00000109';
+ if(!(document.body?.innerText||'').includes(quote))return {ok:false,reason:'quote_not_visible'};
+ const norm=s=>String(s||'').trim().replace(/\\s+/g,' ').toUpperCase();
+ const selectors=['[role="listbox"]','[role="option"]','[role="grid"] [role="row"]','[role="dialog"]'];
+ const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+ const nodes=[...new Set(selectors.flatMap(s=>[...document.querySelectorAll(s)]))].filter(visible);
+ const options=nodes.filter(e=>e.matches('[role="option"]')||e.closest('[role="listbox"]')&&e.matches('[role="row"]'));
+ const exact=options.filter(e=>norm(e.textContent)===norm(expected));
+ const containing=options.filter(e=>norm(e.textContent).includes(norm(expected)));
+ return {ok:true,schema:'roxy-bc-lookup-inspect-v1',mode:'read_only',
+  visibleListboxCount:nodes.filter(e=>e.matches('[role="listbox"]')).length,
+  visibleOptionCount:options.length,exactMatchCount:exact.length,containingMatchCount:containing.length,
+  visibleDialogCount:nodes.filter(e=>e.matches('[role="dialog"]')).length,
+  sampleOptionRoles:options.slice(0,5).map(e=>({tag:e.tagName.toLowerCase(),role:e.getAttribute('role'),
+   hasAriaSelected:e.hasAttribute('aria-selected'),hasDataId:e.hasAttribute('data-id')})),
+  note:'No option text or business field values exported. No interaction performed.'};
+}
+document.getElementById('lookupprobe').onclick=async()=>{
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC 报价单');
+  const expected=document.getElementById('lookupvalue').value.trim();
+  if(!/^[A-Za-z0-9._-]{1,40}$/.test(expected))throw Error('请输入有效的商品编号');
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:inspectBcItemLookup,args:[expected]});
+  set(JSON.stringify({schema:'roxy-bc-lookup-frames-v1',frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
+ }catch(e){set('下拉检查失败：'+e.message)}
+};
