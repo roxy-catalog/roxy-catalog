@@ -146,63 +146,112 @@ const path = require('node:path');
     await page.evaluate(() => window.__releaseCustomerCopy());
     assert.equal(await page.locator('#bcPreviewCopyCustomer').isDisabled(), true);
     assert.equal(await page.locator('#bcPreviewCopyStatus').innerText(), '');
-    assert.match(await page.locator('#bcPreviewNextStep').innerText(), /操作顺序/);
-    // Load the real catalog HTML, not only the isolated fixture.
-    const fs = require('node:fs');
-    const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-    const fullPage = await browser.newPage();
-    fullPage.setDefaultTimeout(10000);
-    fullPage.setDefaultNavigationTimeout(15000);
-    const fullPageErrors = [];
-    fullPage.on('pageerror', e => fullPageErrors.push(e.message));
-    // Avoid external network or BC access; the script is loaded explicitly below.
-    await fullPage.route('**/*', route => route.abort());
-    // Keep the actual page markup but remove all executable scripts from this integration fixture.
-    // The production inline script is large and may perform unrelated startup work.
-    const isolatedHtml = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-    await fullPage.setContent(isolatedHtml, { waitUntil: 'domcontentloaded', timeout: 15000 });
-    await fullPage.addScriptTag({ path: path.join(__dirname, '..', 'bc-order-preview.js') });
-    assert.equal(await fullPage.locator('#bcPreviewBtn').count(), 1);
-    await fullPage.evaluate(() => {
-      window.currentCustomer = () => ({ no: '100139', name: 'Integration Test' });
-      window.orderRows = () => [{ p: { sku: '105059A', name_en: 'Product' }, qty: 1, unit: 'CS' }];
+    assert.equal(await page.locator('#bcPreviewNextStep').innerText(), '');
+    // Exercise the shipped HTML and all of its scripts at a secure localhost origin.
+    const context = await browser.newContext();
+    const origin = 'http://localhost:8123';
+    const files = new Map([
+      ['/index.html', 'text/html'],
+      ['/bc-order-preview.js', 'application/javascript']
+    ]);
+    const externalNavigations = [];
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url());
+      const type = files.get(url.pathname);
+      if (url.origin === origin && type) {
+        return route.fulfill({ path: path.join(__dirname, '..', url.pathname), contentType: type });
+      }
+      if (route.request().isNavigationRequest()) externalNavigations.push(url.href);
+      return route.abort();
     });
-    await fullPage.locator('#bcPreviewBtn').evaluate(el => el.click());
-    const fullResult = JSON.parse(await fullPage.locator('#bcPreviewJson').inputValue());
-    assert.equal(fullResult.valid, true);
-    assert.equal(fullResult.preview.simulationOnly, true);
-    assert.match(await fullPage.locator('#bcPreviewChecklist').innerText(), /客户编号：100139/);
-    assert.match(await fullPage.locator('#bcPreviewChecklist').innerText(), /商品行数：1/);
-    assert.match(await fullPage.locator('#bcPreviewChecklist').innerText(), /未提供 Ship-to Code/);
-    assert.equal(await fullPage.locator('#bcPreviewCopy').isEnabled(), true);
-    assert.equal(await fullPage.locator('#bcPreviewCopyCustomer').isEnabled(), true);
-    assert.equal(await fullPage.locator('#bcPreviewPaste').inputValue(), ['Item', '', '105059A', '', 1, 'CS'].join(String.fromCharCode(9)));
-    await fullPage.evaluate(() => {
-      window.__fullCopied = '';
+    const items = [
+      ['105059A', 3, 'CS'], ['106032A', 2, 'PK'], ['116812A', 5, 'CS'],
+      ['101103A', 1, 'CS'], ['101104A', 4, 'PK']
+    ];
+    await context.addInitScript(({ origin, items }) => {
+      if (location.origin !== origin) return;
+      const bySku = column => Object.fromEntries(items.map(row => [row[0], row[column]]));
+      localStorage.setItem('roxy_selected', JSON.stringify(items.map(row => row[0])));
+      localStorage.setItem('roxy_quantities', JSON.stringify(bySku(1)));
+      localStorage.setItem('roxy_units', JSON.stringify(bySku(2)));
+      localStorage.setItem('roxy_customers', JSON.stringify({
+        currentId: 'test',
+        customers: [{ id: 'test', no: '001234', name: 'Browser Test', shipTo: 'TEST-STORE' }]
+      }));
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
         writeText: async value => { window.__fullCopied = value; }
       } });
-    });
-    await fullPage.locator('#bcPreviewCopyCustomer').evaluate(el => el.click());
-    await fullPage.waitForFunction(() => window.__fullCopied === '100139');
+    }, { origin, items });
+    const fullPage = await context.newPage();
+    fullPage.setDefaultTimeout(10000);
+    fullPage.on('pageerror', e => errors.push(e.message));
+    fullPage.on('dialog', dialog => dialog.accept());
+    const openPreview = async () => {
+      await fullPage.locator('#cartBtn').click();
+      await fullPage.locator('#bcPreviewBtn').click();
+    };
+    await fullPage.goto(origin + '/index.html');
+    await openPreview();
+    const resultOnPage = JSON.parse(await fullPage.locator('#bcPreviewJson').inputValue());
+    assert.equal(resultOnPage.valid, true);
+    assert.equal(resultOnPage.preview.documentType, 'Sales Quote');
+    assert.equal(resultOnPage.preview.simulationOnly, true);
+    assert.match(await fullPage.locator('#bcPreviewChecklist').textContent(), /商品行数：5/);
+    assert.match(await fullPage.locator('#bcPreviewChecklist').textContent(), /TEST-STORE/);
+    await fullPage.locator('#bcPreviewCopyCustomer').click();
+    await fullPage.waitForFunction(() => window.__fullCopied === '001234');
     assert.match(await fullPage.locator('#bcPreviewNextStep').innerText(), /第 2 步/);
-    assert.match(await fullPage.locator('#bcPreviewCopyStatus').innerText(), /客户编号/);
-    await fullPage.locator('#bcPreviewCopy').evaluate(el => el.click());
-    await fullPage.waitForFunction(() => window.__fullCopied !== '');
-    assert.equal(await fullPage.evaluate(() => window.__fullCopied), await fullPage.locator('#bcPreviewPaste').inputValue());
-    assert.match(await fullPage.locator('#bcPreviewCopyStatus').innerText(), /已复制/);
-    assert.match(await fullPage.locator('#bcPreviewNextStep').innerText(), /第 3 步/);
+    await fullPage.locator('#bcPreviewCopy').click();
+    const pasteText = await fullPage.locator('#bcPreviewPaste').inputValue();
+    await fullPage.waitForFunction(value => window.__fullCopied === value, pasteText);
+    assert.deepEqual(pasteText.split('\n').sort(), items.map(([sku, quantity, unit]) =>
+      ['Item', '', sku, '', quantity, unit].join('\t')).sort());
+    await fullPage.evaluate(() => { window.__fullCopied = ''; });
+    await fullPage.locator('#cartExportBtn').click();
+    await fullPage.locator('#cartCopyPasteMain').click();
+    await fullPage.waitForFunction(value => window.__fullCopied === value, pasteText);
+
+    const link = fullPage.locator('#bcOpenWorkspace');
+    assert.equal(await link.isHidden(), true);
+    await fullPage.getByText('配置 BC 报价单入口').click();
+    const urlInput = fullPage.locator('#bcWorkspaceUrl');
+    await urlInput.fill('https://businesscentral.dynamics.com.example.com/Sandbox');
+    await fullPage.getByRole('button', { name: '保存入口' }).click();
+    assert.equal(await link.isHidden(), true);
+    await urlInput.fill('https://businesscentral.dynamics.com/api/v2.0');
+    await fullPage.getByRole('button', { name: '保存入口' }).click();
+    assert.equal(await link.isHidden(), true);
+    await urlInput.fill('https://businesscentral.dynamics.com/SampleTenant/Sandbox?company=Sample%20Company&page=41&mode=Create&bookmark=discard&filter=discard#discard');
+    await fullPage.getByRole('button', { name: '保存入口' }).click();
+    const expectedLink = 'https://businesscentral.dynamics.com/SampleTenant/Sandbox?company=Sample+Company&page=9300&mode=View';
+    assert.equal(await link.getAttribute('href'), expectedLink);
+    assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+    assert.deepEqual(externalNavigations, []);
+    const [popup] = await Promise.all([context.waitForEvent('page'), link.click()]);
+    assert.deepEqual(externalNavigations, [expectedLink]);
+    await popup.close();
+    await fullPage.reload();
+    await openPreview();
+    assert.equal(await link.getAttribute('href'), expectedLink);
+    await fullPage.getByText('配置 BC 报价单入口').click();
+    await fullPage.locator('#bcWorkspaceClear').click();
+    assert.equal(await link.getAttribute('href'), null);
+    assert.equal(await fullPage.evaluate(() => localStorage.getItem('roxy_bc_quotes_url')), null);
+
     await fullPage.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
       configurable: true, value: { writeText: async () => { throw new Error('permission denied'); } }
     }));
-    await fullPage.locator('#bcPreviewCopyCustomer').evaluate(el => el.click());
-    await fullPage.waitForFunction(() => document.getElementById('bcPreviewCopyStatus').textContent.includes('手动复制'));
-    assert.match(await fullPage.locator('#bcPreviewCopyStatus').innerText(), /手动复制/);
-    await fullPage.evaluate(() => window.roxyInvalidateBcPreview());
-    assert.equal(await fullPage.locator('#bcPreviewCopy').isDisabled(), true);
+    await fullPage.locator('#bcPreviewCopyCustomer').click();
+    assert.equal(await fullPage.locator('#bcCustomerText').evaluate(el =>
+      el === document.activeElement && el.value.slice(el.selectionStart, el.selectionEnd)), '001234');
+    await fullPage.locator('#bcPreviewCopy').click();
+    assert.equal(await fullPage.locator('#bcPreviewPaste').evaluate(el =>
+      el === document.activeElement && el.value.slice(el.selectionStart, el.selectionEnd)), pasteText);
+    await fullPage.locator('#cartRows .qty-input').first().fill('8');
+    assert.equal(await fullPage.locator('#bcPreviewPanel').isHidden(), true);
+    assert.equal(await fullPage.locator('#bcCustomerText').inputValue(), '');
     assert.equal(await fullPage.locator('#bcPreviewPaste').inputValue(), '');
-    assert.equal(await fullPage.locator('#bcPreviewChecklist').innerText(), '');
-    await fullPage.close();
+    await context.close();
     assert.deepEqual(errors, []);
     console.log('Chromium smoke test passed: preview, data, invalidation, no page errors');
   } finally {

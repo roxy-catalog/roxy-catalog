@@ -33,17 +33,17 @@ function run(customer, rows) {
 }
 const item = (sku = '105059A', qty = 24, unit = 'PK') => ({ p: { sku, name_en: 'Sample' }, qty, unit });
 
-test('valid cart previews BC sales order without writing', () => {
+test('valid cart previews BC sales quote without writing', () => {
   const { panel, result, summary } = run({ no: '100139', name: 'T&T' }, [item()]);
   assert.equal(panel.hidden, false);
   assert.equal(result.valid, true);
   assert.equal(result.preview.simulationOnly, true);
-  assert.equal(result.preview.documentType, 'Sales Order');
+  assert.equal(result.preview.documentType, 'Sales Quote');
   assert.equal(result.preview.customerNumber, '100139');
   assert.equal(result.preview.lines[0].itemNumber, '105059A');
   assert.equal(result.preview.lines[0].quantity, 24);
   assert.equal(result.preview.lines[0].unitOfMeasureCode, 'PK');
-  assert.match(summary.textContent, /没有创建 BC 订单/);
+  assert.match(summary.textContent, /报价单校验通过/);
 });
 test('missing customer number is rejected', () => {
   const { result } = run(null, [item()]);
@@ -125,7 +125,7 @@ test('cart and customer re-render invalidate stale preview', () => {
 });
 
 test('preview script has no network or BC write capabilities', () => {
-  for (const name of ['fetch(', 'XMLHttpRequest(', 'WebSocket(', 'sendBeacon(', 'https://']) {
+  for (const name of ['fetch(', 'XMLHttpRequest(', 'WebSocket(', 'sendBeacon(', 'window.open(']) {
     assert.equal(script.includes(name), false, 'unexpected network API: ' + name);
   }
 });
