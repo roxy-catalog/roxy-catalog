@@ -1,0 +1,22 @@
+name: BC order preview tests
+on:
+  pull_request:
+    paths:
+      - 'bc-order-preview.js'
+      - 'tests/bc-order-preview.test.cjs'
+      - '.github/workflows/bc-order-preview-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check JS syntax
+        run: node --check bc-order-preview.js
+      - name: Run BC simulation regression tests
+        run: node --test tests/bc-order-preview.test.cjs
