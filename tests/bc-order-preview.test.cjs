@@ -98,7 +98,9 @@ test('preview treats untrusted names as text rather than HTML', () => {
 });
 
 test('rejects multiline identifiers before BC integration', () => {
-  const { result } = run({ no: '100139\\nSECOND' }, [item('105059A\\tX')]);
+  const customerNo = ['100139', 'SECOND'].join(String.fromCharCode(10));
+  const sku = ['105059A', 'X'].join(String.fromCharCode(9));
+  const { result } = run({ no: customerNo }, [item(sku)]);
   assert.equal(result.valid, false);
   assert.equal(result.errors.filter(e => /换行或制表符/.test(e)).length, 2);
 });
