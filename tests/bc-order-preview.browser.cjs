@@ -102,6 +102,18 @@ const path = require('node:path');
     });
     await page.locator('#bcPreviewBtn').click();
     assert.match(await page.locator('#bcPreviewSummary').innerText(), /2 EA、24 PK/);
+    // Duplicate rows should be flagged without being merged or dropped.
+    await page.evaluate(() => {
+      window.currentCustomer = () => ({ no: '100139', name: 'Browser Test' });
+      window.orderRows = () => [
+        { p: { sku: '105059A' }, qty: 2, unit: 'CS' },
+        { p: { sku: '105059A' }, qty: 3, unit: 'CS' }
+      ];
+    });
+    await page.locator('#bcPreviewBtn').click();
+    assert.match(await page.locator('#bcPreviewSummary').innerText(), /SKU 与单位相同/);
+    assert.match(await page.locator('#bcPreviewSummary').innerText(), /5 CS/);
+    assert.equal((await page.locator('#bcPreviewPaste').inputValue()).split(String.fromCharCode(10)).length, 2);
     // Load the real catalog HTML, not only the isolated fixture.
     const fs = require('node:fs');
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
