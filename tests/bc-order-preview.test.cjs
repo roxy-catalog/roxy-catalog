@@ -14,7 +14,8 @@ function run(customer, rows) {
   const summary = { textContent: '' };
   const output = { value: '' };
   const details = { textContent: '', style: {} };
-  const nodes = { bcPreviewBtn: button, bcPreviewPanel: panel, bcPreviewSummary: summary, bcPreviewJson: output, bcPreviewDetails: details };
+  const paste = { value: '' };
+  const nodes = { bcPreviewBtn: button, bcPreviewPanel: panel, bcPreviewSummary: summary, bcPreviewJson: output, bcPreviewDetails: details, bcPreviewPaste: paste };
   const window = {};
   const context = {
     window,
@@ -26,7 +27,7 @@ function run(customer, rows) {
   vm.runInNewContext(script, context, { timeout: 1000 });
   assert.equal(typeof click, 'function', 'preview button must register click handler');
   click();
-  return { panel, summary, details, output, window, result: JSON.parse(output.value) };
+  return { panel, summary, details, paste, output, window, result: JSON.parse(output.value) };
 }
 const item = (sku = '105059A', qty = 24, unit = 'PK') => ({ p: { sku, name_en: 'Sample' }, qty, unit });
 
@@ -185,4 +186,15 @@ test('selected ship-to code suppresses address warning', () => {
   assert.equal(result.valid, true);
   assert.equal(result.warnings.length, 0);
   assert.doesNotMatch(summary.textContent, /确认收货地址/);
+});
+
+test('validated preview generates exact six-column BC paste rows', () => {
+  const { paste, result } = run({ no: '100139' }, [item('105059A', 3, 'CS'), item('106032A', 2, 'EA')]);
+  assert.equal(result.valid, true);
+  assert.equal(paste.value, 'Item\\t\\t105059A\\t\\t3\\tCS\\nItem\\t\\t106032A\\t\\t2\\tEA');
+});
+test('invalid preview cannot expose BC paste rows', () => {
+  const { paste, result } = run({ no: '' }, [item()]);
+  assert.equal(result.valid, false);
+  assert.equal(paste.value, '');
 });
