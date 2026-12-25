@@ -37,3 +37,16 @@ jobs:
           npm install --no-save --no-package-lock playwright@1.58.2
       - name: Run Chromium smoke test
         run: node tests/bc-order-preview.browser.cjs
+
+  preview-url-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify independent branch preview CDN
+        run: |
+          set -eu
+          BASE='https://raw.githack.com/roxy-catalog/roxy-catalog/feature/bc-order-preview-safe'
+          curl --fail --location --max-time 25 --retry 2 --silent --show-error "$BASE/index.html" -o /tmp/roxy-preview.html
+          curl --fail --location --max-time 25 --retry 2 --silent --show-error "$BASE/bc-order-preview.js" -o /tmp/roxy-preview.js
+          grep -q 'bcPreviewBtn' /tmp/roxy-preview.html
+          grep -q 'simulationOnly' /tmp/roxy-preview.js
+          echo 'Branch preview HTML and JS are publicly reachable'
