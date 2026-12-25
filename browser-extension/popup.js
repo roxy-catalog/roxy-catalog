@@ -509,3 +509,35 @@ document.getElementById('lookupprobe').onclick=async()=>{
   set(JSON.stringify({schema:'roxy-bc-lookup-frames-v1',frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
  }catch(e){set('下拉检查失败：'+e.message)}
 };
+
+
+// Structural probe for BC's non-ARIA item dropdown, read-only.
+function inspectBcLookupStructure(){
+ if(!(document.body?.innerText||'').includes('Q00000109'))return {ok:false,reason:'quote_not_visible'};
+ const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+ const grids=[...document.querySelectorAll('table,[role="grid"],[role="listbox"],[role="dialog"]')].filter(visible);
+ const tables=grids.filter(e=>e.tagName==='TABLE');
+ const candidates=tables.map((t,i)=>{
+  const headers=[...t.querySelectorAll('th')].map(h=>(h.innerText||h.textContent||'').trim().toLowerCase());
+  const rows=[...t.querySelectorAll('tr')];
+  const cells=rows.slice(0,8).map(r=>[...r.children].filter(c=>/^(TD|TH)$/.test(c.tagName)).length);
+  return {index:i,headerCount:headers.length,rowCount:rows.length,
+   hasItemNoHeader:headers.some(x=>x==='no.'||x.startsWith('no.')),
+   hasDescriptionHeader:headers.some(x=>x.includes('description')),
+   hasBaseUomHeader:headers.some(x=>x.includes('base unit of measure')),
+   columnCounts:cells,role:t.getAttribute('role')||null,
+   parentRole:t.parentElement?.getAttribute('role')||null};
+ });
+ return {ok:true,schema:'roxy-bc-lookup-structure-v2',mode:'read_only',
+  visibleTableCount:tables.length,visibleGridCount:grids.filter(e=>e.getAttribute('role')==='grid').length,
+  candidateTables:candidates.filter(x=>x.hasItemNoHeader&&x.hasDescriptionHeader).slice(0,8),
+  note:'No item numbers, descriptions, prices, customer data or field values read or exported; no interaction.'};
+}
+document.getElementById('lookupstructure').onclick=async()=>{
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC 报价单');
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:inspectBcLookupStructure});
+  set(JSON.stringify({schema:'roxy-bc-lookup-structure-frames-v2',frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
+ }catch(e){set('下拉结构检查失败：'+e.message)}
+};
