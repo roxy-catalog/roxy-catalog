@@ -1,0 +1,62 @@
+// Run: node --test tests/bc-order-preview.test.cjs
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const script = fs.readFileSync(path.join(__dirname, '..', 'bc-order-preview.js'), 'utf8');
+
+function run(customer, rows) {
+  let click;
+  const button = { addEventListener(event, handler) { if (event === 'click') click = handler; } };
+  const panel = { hidden: true, scrollIntoView() {} };
+  const summary = { textContent: '' };
+  const output = { value: '' };
+  const nodes = { bcPreviewBtn: button, bcPreviewPanel: panel, bcPreviewSummary: summary, bcPreviewJson: output };
+  const context = {
+    document: { getElementById(id) { return nodes[id] || null; } },
+    currentCustomer() { return customer; },
+    orderRows() { return rows; },
+    console
+  };
+  vm.runInNewContext(script, context, { timeout: 1000 });
+  assert.equal(typeof click, 'function', 'preview button must register click handler');
+  click();
+  return { panel, summary, result: JSON.parse(output.value) };
+}
+const item = (sku = '105059A', qty = 24, unit = 'PK') => ({ p: { sku, name_en: 'Sample' }, qty, unit });
+
+test('valid cart previews BC sales order without writing', () => {
+  const { panel, result, summary } = run({ no: '100139', name: 'T&T' }, [item()]);
+  assert.equal(panel.hidden, false);
+  assert.equal(result.valid, true);
+  assert.equal(result.preview.simulationOnly, true);
+  assert.equal(result.preview.documentType, 'Sales Order');
+  assert.equal(result.preview.customerNumber, '100139');
+  assert.equal(result.preview.lines[0].itemNumber, '105059A');
+  assert.equal(result.preview.lines[0].quantity, 24);
+  assert.equal(result.preview.lines[0].unitOfMeasureCode, 'PK');
+  assert.match(summary.textContent, /没有创建 BC 订单/);
+});
+test('missing customer number is rejected', () => {
+  const { result } = run(null, [item()]);
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join(' '), /客户编号/);
+});
+test('empty cart is rejected', () => {
+  const { result } = run({ no: '100139' }, []);
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join(' '), /购物车/);
+});
+test('invalid SKU quantity and UOM are rejected', () => {
+  const { result } = run({ no: '100139' }, [item('', 0, 'EA'), item('ABC', 1.5, 'CS')]);
+  assert.equal(result.valid, false);
+  assert.equal(result.errors.length, 4);
+});
+test('CS unit and ship-to code are preserved in preview', () => {
+  const { result } = run({ no: '100139', shipTo: 'STORE01' }, [item('106032A', 1, 'CS')]);
+  assert.equal(result.valid, true);
+  assert.equal(result.preview.shipToCode, 'STORE01');
+  assert.equal(result.preview.lines[0].unitOfMeasureCode, 'CS');
+});
