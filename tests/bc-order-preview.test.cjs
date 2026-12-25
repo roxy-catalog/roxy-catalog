@@ -118,3 +118,26 @@ test('cart and customer re-render invalidate stale preview', () => {
   assert.match(html, /function renderCart\(\)\{\s*if\(window\.roxyInvalidateBcPreview\)/);
   assert.match(html, /function renderCustomers\(\)\{\s*if\(window\.roxyInvalidateBcPreview\)/);
 });
+
+test('preview script has no network or BC write capabilities', () => {
+  assert.doesNotMatch(script, /\\b(?:fetch|XMLHttpRequest|WebSocket|sendBeacon)\\s*\\(/);
+  assert.doesNotMatch(script, /https?:\\/\\//);
+  assert.doesNotMatch(script, /\\b(?:POST|PATCH|DELETE)\\b/);
+});
+test('missing optional readable-details element does not prevent preview', () => {
+  let click;
+  const panel = { hidden: true, scrollIntoView() {} };
+  const summary = { textContent: '' };
+  const output = { value: '' };
+  const nodes = {
+    bcPreviewBtn: { addEventListener(_, handler) { click = handler; } },
+    bcPreviewPanel: panel, bcPreviewSummary: summary, bcPreviewJson: output
+  };
+  vm.runInNewContext(script, {
+    window: {}, document: { getElementById(id) { return nodes[id] || null; } },
+    currentCustomer() { return { no: '100139' }; },
+    orderRows() { return [item()]; }, console
+  }, { timeout: 1000 });
+  click();
+  assert.equal(JSON.parse(output.value).valid, true);
+});
