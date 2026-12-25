@@ -2,7 +2,30 @@
 const status=document.getElementById('status');
 const set=t=>status.textContent=t;
 async function tab(){const [t]=await chrome.tabs.query({active:true,currentWindow:true});if(!t?.id)throw Error('找不到当前标签页');return t;}
-async function send(type,domain){const t=await tab();if(!new URL(t.url).hostname.endsWith(domain))throw Error('请先打开 '+domain+' 的网页');return chrome.tabs.sendMessage(t.id,{type});}
-document.getElementById('capture').onclick=async()=>{try{const t=await tab();const host=new URL(t.url).hostname;if(!['roxy-catalog.github.io','raw.githack.com'].includes(host))throw Error('请打开 Roxy Catalog');const r=await chrome.tabs.sendMessage(t.id,{type:'ROXY_CATALOG_STATUS'});set(JSON.stringify(r,null,2));}catch(e){set('无法读取：'+e.message)}};
-document.getElementById('inspect').onclick=async()=>{try{const r=await send('ROXY_BC_INSPECT','businesscentral.dynamics.com');set(JSON.stringify(r,null,2));}catch(e){set('无法检查：'+e.message)}};
-document.getElementById('copy').onclick=()=>set('请先使用 Catalog 已有的六列复制功能。本扩展尚未实现自动传输，不会声称已完成自动下单。');
+document.getElementById('capture').onclick=async()=>{
+  try {
+    const t=await tab(), host=new URL(t.url).hostname;
+    if(!['roxy-catalog.github.io','raw.githack.com'].includes(host))throw Error('请打开 Roxy Catalog 测试版');
+    const result=await chrome.tabs.sendMessage(t.id,{type:'ROXY_CATALOG_CAPTURE'});
+    if(!result?.ok)throw Error(result?.error||'无法读取');
+    await chrome.storage.session.set({cart:result});
+    set('已读取 '+result.lines.length+' 行商品，客户 '+result.customerNumber+'。\n现在打开 BC Sales Quote 页面。');
+  }catch(e){set('读取失败：'+e.message)}
+};
+document.getElementById('inspect').onclick=async()=>{
+  try {
+    const t=await tab();
+    if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 Business Central');
+    const r=await chrome.tabs.sendMessage(t.id,{type:'ROXY_BC_INSPECT'});
+    const {cart}=await chrome.storage.session.get('cart');
+    set(JSON.stringify({...r,cartRows:cart?.lines?.length||0},null,2));
+  }catch(e){set('检查失败：'+e.message)}
+};
+document.getElementById('copy').onclick=async()=>{
+  try {
+    const {cart}=await chrome.storage.session.get('cart');
+    if(!cart?.ok)throw Error('请先从 Roxy 读取购物车');
+    await navigator.clipboard.writeText(cart.tsv);
+    set('已复制 '+cart.lines.length+' 行。请在 BC Sales Quote 的 Type 单元格粘贴。');
+  }catch(e){set('复制失败：'+e.message)}
+};
