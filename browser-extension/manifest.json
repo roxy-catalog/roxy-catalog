@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Roxy → BC Assistant (Test)",
+  "version": "0.1.0",
+  "description": "User-initiated Roxy cart transfer to Business Central Sales Quotes; no API credentials.",
+  "permissions": [
+    "tabs",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://roxy-catalog.github.io/*",
+    "https://raw.githack.com/*",
+    "https://businesscentral.dynamics.com/*"
+  ],
+  "action": {
+    "default_title": "Roxy → BC",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://roxy-catalog.github.io/*",
+        "https://raw.githack.com/*"
+      ],
+      "js": [
+        "catalog.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://businesscentral.dynamics.com/*"
+      ],
+      "js": [
+        "bc.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
