@@ -73,54 +73,56 @@ document.getElementById('locate').onclick=async()=>{
 
 // Run a self-contained read-only probe in each permitted frame. No values, URLs or page text exported.
 function probeBcFrame() {
-  const norm = v => String(v || '').replace(/\\s+/g,' ').trim().toLowerCase();
-  const patterns = {
-    type: /^(type|类型)$/,
-    item: /^(no\\.?|number|item\\s*(no\\.?|number)|商品编号)$/,
-    quantity: /^(quantity|qty\\.?|数量)$/,
-    unit: /^(unit\\s*of\\s*measure(?:\\s*code)?|uom|单位)$/
+  const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();
+  const patterns={
+    type:/^(type|类型)$/,
+    item:/^(no\\.?|number|item\\s*(no\\.?|number)|商品编号)$/,
+    quantity:/^(quantity|qty\\.?|数量)$/,
+    unit:/^(unit\\s*of\\s*measure(?:\\s*code)?|uom|单位)$/
   };
-  const isVisible = el => {
-    const r=el.getBoundingClientRect(),st=getComputedStyle(el);
-    return r.width>0 && r.height>0 && st.display!=='none' && st.visibility!=='hidden';
+  const visible=el=>{
+    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+    return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
   };
-  const roots=[];
-  const visited=new Set();
-  function visit(root,depth) {
-    if(!root || visited.has(root) || depth>5)return;
-    visited.add(root);roots.push(root);
-    for(const el of root.querySelectorAll('*'))if(el.shadowRoot)visit(el.shadowRoot,depth+1);
+  const roots=[],seen=new Set();
+  function walk(root,depth){
+    if(!root||seen.has(root)||depth>5)return;
+    seen.add(root);roots.push(root);
+    for(const el of root.querySelectorAll('*'))if(el.shadowRoot)walk(el.shadowRoot,depth+1);
   }
-  visit(document,0);
-  const selectors='th,[role="columnheader"],[role="gridcell"],[role="cell"],input,textarea,[role="textbox"],[role="combobox"]';
-  const els=roots.flatMap(root=>[...root.querySelectorAll(selectors)]).filter(isVisible);
-  const headers=els.filter(el=>el.matches('th,[role="columnheader"]'));
-  const editors=els.filter(el=>el.matches('input,textarea,[role="textbox"],[role="combobox"]'));
+  walk(document,0);
+  const all=roots.flatMap(r=>[...r.querySelectorAll('th,[role="columnheader"],[role="gridcell"],[role="cell"],input,textarea,[role="textbox"],[role="combobox"]')]).filter(visible);
+  const headers=all.filter(el=>el.matches('th,[role="columnheader"]'));
+  const editors=all.filter(el=>el.matches('input,textarea,[role="textbox"],[role="combobox"]'));
+  // Header metadata only: never read a grid cell's text or any input value.
+  const headerMeta=h=>({
+    tag:h.tagName.toLowerCase(),role:h.getAttribute('role')||'',
+    cellIndex:Number.isInteger(h.cellIndex)?h.cellIndex:null,
+    ariaColIndex:h.getAttribute('aria-colindex')||'',
+    label:norm(h.getAttribute('aria-label')||h.textContent).slice(0,65),
+    tableIndex:[...document.querySelectorAll('table')].indexOf(h.closest('table')),
+    rowIndex:Number.isInteger(h.parentElement?.rowIndex)?h.parentElement.rowIndex:null
+  });
   const columns={};
-  for(const [key,pattern] of Object.entries(patterns)) {
-    const matched=headers.filter(el=>pattern.test(norm(el.getAttribute('aria-label')||el.textContent)));
-    const edit=editors.filter(el=>pattern.test(norm(el.getAttribute('aria-label')||el.getAttribute('title')||el.getAttribute('placeholder'))));
-    columns[key]={
-      headerCount:matched.length,
-      headers:matched.slice(0,8).map(el=>({
-        tag:el.tagName.toLowerCase(),
-        role:el.getAttribute('role')||'',
-        ariaColIndex:el.getAttribute('aria-colindex')||'',
-        cellIndex:Number.isInteger(el.cellIndex)?el.cellIndex:null
-      })),
-      editorCount:edit.length
-    };
+  for(const [key,re] of Object.entries(patterns)){
+    const matches=headers.filter(h=>re.test(headerMeta(h).label));
+    const controls=editors.filter(e=>re.test(norm(e.getAttribute('aria-label')||e.getAttribute('title')||e.getAttribute('placeholder'))));
+    columns[key]={headerCount:matches.length,headers:matches.slice(0,8).map(headerMeta),editorCount:controls.length};
   }
-  return {
-    columns,
+  // Only export labels from a likely Lines grid. Never export cell content or field values.
+  const lineTables=[...document.querySelectorAll('table')].filter(visible).map((table,i)=>{
+    const hs=[...table.querySelectorAll('th,[role="columnheader"]')].filter(visible);
+    const names=hs.map(h=>headerMeta(h).label);
+    return {index:i,headerCount:hs.length,score:names.filter(n=>Object.values(patterns).some(re=>re.test(n))).length,
+      headers:hs.slice(0,32).map(headerMeta)};
+  }).filter(t=>t.score>=2).sort((a,b)=>b.score-a.score).slice(0,2);
+  return {columns,lineTables,
     tableCount:roots.reduce((n,r)=>n+r.querySelectorAll('table').length,0),
     gridCount:roots.reduce((n,r)=>n+r.querySelectorAll('[role="grid"],[role="treegrid"]').length,0),
     iframeCount:roots.reduce((n,r)=>n+r.querySelectorAll('iframe').length,0),
-    shadowRootCount:roots.length-1,
-    visibleHeaderCount:headers.length,
+    shadowRootCount:roots.length-1,visibleHeaderCount:headers.length,
     visibleEditorCount:editors.length,
-    visibleCellCount:els.filter(el=>el.matches('[role="gridcell"],[role="cell"]')).length
-  };
+    visibleCellCount:all.filter(e=>e.matches('[role="gridcell"],[role="cell"]')).length};
 }
 document.getElementById('columns').onclick=async()=>{
   try {
@@ -131,10 +133,10 @@ document.getElementById('columns').onclick=async()=>{
       func:probeBcFrame
     });
     const safe={
-      ok:true,schema:'roxy-bc-column-structure-v3',mode:'read_only',
+      ok:true,schema:'roxy-bc-column-structure-v4',mode:'read_only',
       inspectedFrameCount:frames.length,
       frames:frames.map(({frameId,result})=>({frameId,...result})),
-      note:'每个可访问框架单独诊断。未导出网址、字段值、客户或商品信息；跨域框架可能无法访问。'
+      note:'每个可访问框架单独诊断。仅包含可能的 Lines 表头文字与列索引，不包含单元格内容、网址或输入值；请分享前检查自定义表头是否敏感。'
     };
     await navigator.clipboard.writeText(JSON.stringify(safe,null,2));
     set('已复制 '+frames.length+' 个可访问框架的匿名结构诊断。请粘贴到聊天中。');
