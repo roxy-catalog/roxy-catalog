@@ -362,10 +362,16 @@
         if (!editor(cell(row, context.fields.item))) {
           await guarded(() => {
             if (!blank(context, row)) throw problem('row_changed', '目标商品行已非空白。');
-            beginEditor(row, 'type');
+            // Activate the No. cell, not Type: Type may already be Item and
+            // clicking it opens a dropdown without activating the item editor.
+            beginEditor(row, 'item');
           }, current);
-          await until(() => blank(context, row) && editor(cell(row, context.fields.item))
-            ? { fingerprint: 'active-empty-row' } : null, 'row_activation_timeout', 'BC 没有激活指定的空白商品行。');
+          await until(() => {
+            if (!row.isConnected) throw problem('row_changed', 'BC 重新渲染了空白行，请重新预检。');
+            if (!blank(context, row)) throw problem('row_changed', '目标商品行已非空白。');
+            const input = editor(cell(row, context.fields.item));
+            return input ? { fingerprint: 'active-empty-row' } : null;
+          }, 'row_activation_timeout', 'BC 没有激活指定的 No. 商品输入框。');
         }
 
         stage = 'type';
