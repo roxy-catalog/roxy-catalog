@@ -241,3 +241,39 @@ document.getElementById('rowprobe').onclick=async()=>{
     try{await navigator.clipboard.writeText(json)}catch(_){}
   }catch(e){set('商品行结构诊断失败：'+e.message)}
 };
+
+
+// Inspect nearby DOM structure without collecting text, values, IDs, or attributes containing data.
+function probeBcGridContainers(){
+ const tables=[...document.querySelectorAll('table')],table=tables[4];
+ if(!table)return {found:false,tableCount:tables.length};
+ const heads=[...table.querySelectorAll('th')];
+ const expected=[2,4,8,9];
+ if(!expected.every(i=>heads.some(h=>h.cellIndex===i)))return {found:false,reason:'header_guard'};
+ const selector='[role="row"],[role="gridcell"],[role="cell"],tr,td,input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"]';
+ const brief=e=>({tag:e.tagName.toLowerCase(),role:e.getAttribute('role')||null,
+   childCount:e.children.length,tableCount:e.querySelectorAll('table').length,
+   rows:e.querySelectorAll('[role="row"],tr').length,
+   cells:e.querySelectorAll('[role="gridcell"],[role="cell"],td').length,
+   editors:e.querySelectorAll('input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"]').length});
+ const chain=[];let e=table;
+ for(let depth=0;e&&depth<7;depth++,e=e.parentElement){
+   const children=[...e.children].slice(0,12).map(brief);
+   chain.push({depth,self:brief(e),children});
+ }
+ const siblings=[...table.parentElement?.children||[]].slice(0,12).map(brief);
+ return {found:true,readOnly:true,tableIndex:4,chain,siblings,
+  note:'Only element tags, roles and counts; no content, values or identifiers.'};
+}
+document.getElementById('gridprobe').onclick=async()=>{
+ set('正在检查 Lines 网格容器（只读）…');
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:probeBcGridContainers});
+  const result={schema:'roxy-bc-grid-container-v1',mode:'read_only',frames:frames.map(f=>({frameId:f.frameId,...f.result}))};
+  const json=JSON.stringify(result,null,2);
+  set('网格结构结果：\n'+json);
+  try{await navigator.clipboard.writeText(json)}catch(_){}
+ }catch(e){set('网格结构检查失败：'+e.message)}
+};
