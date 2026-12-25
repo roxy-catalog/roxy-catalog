@@ -610,3 +610,44 @@ document.getElementById('lookupmatch').onclick=async()=>{
   set(JSON.stringify({schema:'roxy-bc-lookup-exact-match-frames-v4',frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
  }catch(e){set('精确匹配检查失败：'+e.message)}
 };
+
+
+// Explicitly authorized single item selection in Q00000109, no order actions.
+function selectBcLookupItem(expected){
+ const norm=s=>String(s||'').trim().toUpperCase();
+ const visible=e=>e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
+ if(!(document.body?.innerText||'').includes('Q00000109'))return {ok:false,reason:'quote_not_visible'};
+ const headers=[...document.querySelectorAll('table')].filter(visible).filter(t=>{
+  const hs=[...t.querySelectorAll('th')].map(h=>norm(h.textContent));
+  return hs.length===7&&hs.some(h=>h==='NO.')&&hs.some(h=>h.includes('DESCRIPTION'))&&hs.some(h=>h.includes('BASE UNIT OF MEASURE'));
+ });
+ if(headers.length!==1)return {ok:false,reason:'lookup_header_not_unique',count:headers.length};
+ const grid=headers[0].closest('[role="grid"]');
+ const index=[...headers[0].querySelectorAll('th')].find(h=>norm(h.textContent)==='NO.')?.cellIndex;
+ if(!grid||!Number.isInteger(index))return {ok:false,reason:'lookup_grid_invalid'};
+ const rows=[...grid.querySelectorAll('[role="row"]')].filter(r=>!headers[0].contains(r)&&visible(r));
+ const matches=rows.map(r=>({r,cells:[...r.querySelectorAll('td')].filter(c=>c.closest('[role="row"]')===r)}))
+  .filter(x=>x.cells.length===7&&norm(x.cells.find(c=>c.cellIndex===index)?.textContent)===norm(expected));
+ if(matches.length!==1)return {ok:false,reason:'item_match_not_unique',count:matches.length};
+ const cell=matches[0].cells.find(c=>c.cellIndex===index);
+ const targets=[...cell.querySelectorAll('a,button,[role="button"],[tabindex]')].filter(visible);
+ if(targets.length!==1)return {ok:false,reason:'click_target_not_unique',count:targets.length};
+ const target=targets[0];
+ if(!cell.contains(target)||norm(target.textContent)!==norm(expected))
+  return {ok:false,reason:'click_target_text_mismatch'};
+ target.click();
+ return {ok:true,schema:'roxy-bc-lookup-select-v1',itemMatched:true,clickDispatched:true,
+  bcValidationNotConfirmed:true,noSubmit:true,noMakeOrder:true};
+}
+document.getElementById('lookupselect').onclick=async()=>{
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC 报价单');
+  const expected=document.getElementById('lookupvalue').value.trim();
+  if(!/^[A-Za-z0-9._-]{1,40}$/.test(expected))throw Error('请输入有效商品编号');
+  if(!confirm('生产报价单 Q00000109：仅在当前展开的商品列表中精确选择 '+expected+'。可能立即自动保存商品行。确认执行？'))return;
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:selectBcLookupItem,args:[expected]});
+  set(JSON.stringify({schema:'roxy-bc-lookup-select-frames-v1',
+   successCount:frames.filter(f=>f.result?.ok).length,frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
+ }catch(e){set('选择商品失败：'+e.message)}
+};
