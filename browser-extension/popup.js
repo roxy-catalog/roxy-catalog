@@ -137,7 +137,7 @@ document.getElementById('columns').onclick=async()=>{
 
 // Highlight only the matching column header and first row cell; never focus, click, type or save.
 function locateBcLineColumns() {
-  const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();
+  const norm=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
   const wanted={
     type:['type','类型'],
     item:['no.','no','item no.','item number','商品编号'],
@@ -174,14 +174,20 @@ function locateBcLineColumns() {
   return {found:true,tableIndex:index,positions,readOnly:true};
 }
 document.getElementById('locate').onclick=async()=>{
+  set('正在检查 BC Lines 表格（只读）…');
   try{
     const t=await tab();
     if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
     const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:locateBcLineColumns});
     const matches=frames.filter(f=>f.result?.found);
-    if(matches.length!==1){\n      const details=frames.map(f=>({frameId:f.frameId,...f.result}));\n      await navigator.clipboard.writeText(JSON.stringify({schema:'roxy-bc-locator-debug-v2',mode:'read_only',frames:details},null,2));\n      set('定位未成功，已复制匿名定位调试结果（v2）。请直接粘贴到聊天中。');\n      return;\n    }
+    if(matches.length!==1){\n      const details=frames.map(f=>({frameId:f.frameId,...f.result}));
+      const diagnostic=JSON.stringify({schema:'roxy-bc-locator-debug-v2',mode:'read_only',frames:details},null,2);
+      set('定位未成功，诊断结果：\n'+diagnostic);
+      try{await navigator.clipboard.writeText(diagnostic)}catch(_){}
+      return;
+    }
     const result={schema:'roxy-bc-lines-locator-v1',frameId:matches[0].frameId,...matches[0].result};
-    await navigator.clipboard.writeText(JSON.stringify(result,null,2));
-    set('已高亮四个 Lines 列表头，并复制匿名定位结果。没有输入或保存。请粘贴到聊天中。');
+    set('已高亮四个 Lines 列表头（只读）：\n'+JSON.stringify(result,null,2));
+    try{await navigator.clipboard.writeText(JSON.stringify(result,null,2))}catch(_){}
   }catch(e){set('定位失败：'+e.message)}
 };
