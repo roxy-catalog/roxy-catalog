@@ -651,3 +651,69 @@ document.getElementById('lookupselect').onclick=async()=>{
    successCount:frames.filter(f=>f.result?.ok).length,frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
  }catch(e){set('选择商品失败：'+e.message)}
 };
+
+
+// Single controlled selection attempt using pointer/mouse event sequence.
+// BC may ignore synthetic events; postcondition checks distinguish dispatch from acceptance.
+async function selectBcLookupWithVerification(expected){
+ const norm=s=>String(s||'').trim().toUpperCase();
+ const visible=e=>!!e?.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+ if(!(document.body?.innerText||'').includes('Q00000109'))return {ok:false,reason:'quote_not_visible'};
+ const tables=[...document.querySelectorAll('table')].filter(visible);
+ const lookup=tables.filter(t=>{
+  const hs=[...t.querySelectorAll('th')].map(h=>norm(h.textContent));
+  return hs.length===7&&hs.includes('NO.')&&hs.some(h=>h.includes('DESCRIPTION'))&&hs.some(h=>h.includes('BASE UNIT OF MEASURE'));
+ });
+ if(lookup.length!==1)return {ok:false,reason:'lookup_not_unique',count:lookup.length};
+ const grid=lookup[0].closest('[role="grid"]');
+ const index=[...lookup[0].querySelectorAll('th')].find(h=>norm(h.textContent)==='NO.')?.cellIndex;
+ if(!grid||!Number.isInteger(index))return {ok:false,reason:'lookup_invalid'};
+ const matches=[...grid.querySelectorAll('[role="row"]')].filter(visible).map(row=>{
+  const cells=[...row.querySelectorAll('td')].filter(c=>c.closest('[role="row"]')===row);
+  return {row,cells};
+ }).filter(x=>x.cells.length===7&&norm(x.cells.find(c=>c.cellIndex===index)?.textContent)===norm(expected));
+ if(matches.length!==1)return {ok:false,reason:'match_not_unique',count:matches.length};
+ const cell=matches[0].cells.find(c=>c.cellIndex===index);
+ const targets=[...cell.querySelectorAll('a,button,[role="button"],[tabindex]')].filter(visible);
+ if(targets.length!==1||norm(targets[0].textContent)!==norm(expected))return {ok:false,reason:'target_invalid'};
+ // Only proceed if the quote's editable line is blank, never overwrite an existing item.
+ const quoteTables=tables.filter(t=>t.querySelectorAll('th').length===63);
+ if(quoteTables.length!==1)return {ok:false,reason:'quote_header_not_unique'};
+ const quoteGrid=quoteTables[0].closest('[role="grid"]');
+ const editable=[...quoteGrid.querySelectorAll('[role="row"]')].map(r=>[...r.querySelectorAll('td')].filter(c=>c.closest('[role="row"]')===r))
+  .filter(c=>c.length===63&&c.some(x=>x.cellIndex===4&&[...x.querySelectorAll('input')].some(i=>i.type==='text'&&!i.readOnly&&!i.disabled)));
+ if(editable.length!==1)return {ok:false,reason:'editable_row_not_unique',count:editable.length};
+ const itemCell=editable[0].find(c=>c.cellIndex===4);
+ const input=itemCell?.querySelector('input[type="text"]');
+ if(!input||input.value.trim())return {ok:false,reason:'item_field_not_empty'};
+ const target=targets[0],rect=target.getBoundingClientRect();
+ const opts={bubbles:true,cancelable:true,composed:true,clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2,button:0,buttons:1};
+ try{
+  if(typeof PointerEvent==='function')target.dispatchEvent(new PointerEvent('pointerdown',{...opts,pointerId:1,pointerType:'mouse',isPrimary:true}));
+  target.dispatchEvent(new MouseEvent('mousedown',opts));
+  if(typeof PointerEvent==='function')target.dispatchEvent(new PointerEvent('pointerup',{...opts,buttons:0,pointerId:1,pointerType:'mouse',isPrimary:true}));
+  target.dispatchEvent(new MouseEvent('mouseup',{...opts,buttons:0}));
+  target.dispatchEvent(new MouseEvent('click',{...opts,buttons:0}));
+ }catch(e){return {ok:false,reason:'event_dispatch_error'};}
+ await new Promise(resolve=>setTimeout(resolve,900));
+ // Read only the expected line's No. and Description after the attempted selection.
+ const itemText=norm(itemCell.textContent);
+ const numberAccepted=norm(input.value)===norm(expected)||itemText===norm(expected);
+ const descCell=editable[0].find(c=>c.cellIndex===5);
+ const descriptionLoaded=!!descCell?.textContent?.trim()&&!descCell.textContent.includes('*');
+ return {ok:numberAccepted&&descriptionLoaded,schema:'roxy-bc-lookup-verified-selection-v2',
+  eventSequenceDispatched:true,numberAccepted,descriptionLoaded,
+  reason:numberAccepted&&descriptionLoaded?'verified':'bc_selection_not_verified',
+  noSubmit:true,noMakeOrder:true};
+}
+document.getElementById('lookupselectverified').onclick=async()=>{
+ try{
+  const t=await tab();
+  if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC 报价单');
+  const expected=document.getElementById('lookupvalue').value.trim();
+  if(!/^[A-Za-z0-9._-]{1,40}$/.test(expected))throw Error('商品编号格式不正确');
+  if(!confirm('确认仅在 Q00000109 的空白商品行尝试选择 '+expected+' 一次？BC 可能自动保存。'))return;
+  const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:selectBcLookupWithVerification,args:[expected]});
+  set(JSON.stringify({schema:'roxy-bc-lookup-verified-frames-v2',frames:frames.map(f=>({frameId:f.frameId,...f.result}))},null,2));
+ }catch(e){set('选择验证失败：'+e.message)}
+};
