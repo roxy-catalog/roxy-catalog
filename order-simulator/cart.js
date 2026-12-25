@@ -1,18 +1,22 @@
 /* Served only by the loopback order simulator. */
 (function () {
   'use strict';
+  const checkout = JSON.parse(document.getElementById('orderCheckout').textContent);
+  const { simulationOnly, documentLabel, apiPath } = checkout;
   const actions = document.getElementById('bcPreviewBtn').parentElement;
   const demo = document.createElement('section');
   demo.style.marginBlock = '10px';
-  demo.innerHTML = '<div class="cart-actions"><button type="button" class="btn-main">创建模拟 Sales Order</button>' +
-    '<button type="button" class="btn-soft" hidden>再建一张相同模拟订单</button></div>' +
-    '<p role="status" style="font-size:13px">本地模拟 · 使用演示客户和商品。</p>';
+  demo.innerHTML = '<div class="cart-actions"><button type="button" class="btn-main"></button>' +
+    '<button type="button" class="btn-soft" hidden></button></div><p role="status" style="font-size:13px"></p>';
   actions.before(demo);
   const [button, repeatButton] = demo.querySelectorAll('button');
   let confirmed;
   const status = demo.querySelector('[role=status]');
-  const receiptsKey = 'roxy_simulator_request_ids';
-  const activeKey = 'roxy_simulator_active_request';
+  button.textContent = simulationOnly ? '创建模拟 Sales Order' : '创建 BC ' + documentLabel;
+  repeatButton.textContent = simulationOnly ? '再建一张相同模拟订单' : '再建一张相同单据';
+  status.textContent = simulationOnly ? '本地模拟 · 使用演示客户和商品。' : 'BC 测试环境 · ' + checkout.environment;
+  const receiptsKey = simulationOnly ? 'roxy_simulator_request_ids' : checkout.scope + ':requests';
+  const activeKey = simulationOnly ? 'roxy_simulator_active_request' : checkout.scope + ':active';
 
   function cartOrder() {
     const customer = currentCustomer();
@@ -47,7 +51,7 @@
   }
 
   async function submit(order, requestId) {
-    const response = await fetch('/api/simulated-orders', {
+    const response = await fetch(apiPath, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...order, requestId }),
@@ -66,7 +70,7 @@
     for (let attempt = 0; attempt < 3; attempt += 1) {
       if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 500));
       try {
-        const response = await fetch('/api/simulated-orders/' + requestId, {
+        const response = await fetch(apiPath + '/' + requestId, {
           signal: AbortSignal.timeout(2000)
         });
         if (!response.ok) continue;
@@ -81,12 +85,14 @@
 
   function showResult(result) {
     if (result.status === 'Draft') {
-      status.textContent = (result.replayed ? '已找到模拟订单 ' : '已创建模拟订单 ') +
+      const label = simulationOnly ? '模拟订单' : ' BC ' + documentLabel;
+      status.textContent = (result.replayed ? '已找到' : '已创建') + label + ' ' +
         result.orderNumber + ' · ' + result.lines.length + ' 行 · 草稿';
     } else if (result.status === 'NeedsReview') {
-      status.textContent = '找到的订单与原请求不一致，需核对。';
+      const found = result.orderNumber ? '单据 ' + result.orderNumber : '找到的单据';
+      status.textContent = found + '与原请求不一致，需核对。';
     } else {
-      status.textContent = result.error || '模拟订单结果待核对。再次提交相同购物车可继续查询。';
+      status.textContent = result.error || (simulationOnly ? '模拟订单' : 'BC 单据') + '结果待核对。再次提交相同购物车可继续查询。';
     }
   }
 
@@ -95,13 +101,13 @@
     const snapshot = JSON.stringify(order);
     if (repeat && confirmed?.snapshot !== snapshot) {
       repeatButton.hidden = true;
-      status.textContent = '购物车已变化。确认当前内容后，用「创建模拟 Sales Order」提交。';
+      status.textContent = '购物车已变化。确认当前内容后，用「' + button.textContent + '」提交。';
       return;
     }
     const priorRequestId = repeat ? confirmed.requestId : undefined;
     button.disabled = true;
     repeatButton.hidden = true;
-    status.textContent = '正在创建模拟订单…';
+    status.textContent = simulationOnly ? '正在创建模拟订单…' : '正在向 BC 提交…';
     try {
       const { requestId, sameCart } = await prepareRequest(snapshot, priorRequestId);
       let result = { status: 'PendingVerification' };

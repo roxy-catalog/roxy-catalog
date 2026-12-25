@@ -1,7 +1,7 @@
 /* First visit to the loopback simulator only. */
 (function () {
   if (localStorage.getItem('roxy_customers') !== null) return;
-  const { demoCustomer, demoItems } = JSON.parse(document.getElementById('orderDemoData').textContent);
+  const { demoCustomer, demoItems } = JSON.parse(document.getElementById('orderCheckout').textContent);
   localStorage.setItem('roxy_customers', JSON.stringify({
     currentId: demoCustomer.id,
     customers: [demoCustomer]

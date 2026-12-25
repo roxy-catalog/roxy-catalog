@@ -5,12 +5,13 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { demoCustomer, demoItems, openOrderStore, OrderError } = require('./orders.cjs');
 
-function createSimulator(database, options) {
+function createCatalogServer(store, checkout) {
   const catalog = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
-  const fixtures = JSON.stringify({ demoCustomer, demoItems });
+  const checkoutJson = JSON.stringify(checkout).replaceAll('<', '\\u003c');
+  const setup = '<script id="orderCheckout" type="application/json">' + checkoutJson + '</script>' +
+    (checkout.simulationOnly ? '<script src="/order-seed.js"></script>' : '');
   const html = catalog
-    .replace('<head>', '<head><script id="orderDemoData" type="application/json">' + fixtures +
-      '</script><script src="/order-seed.js"></script>')
+    .replace('<head>', '<head>' + setup)
     .replace('</body>', '<script src="/order-cart.js" defer></script></body>');
   const assets = new Map([
     ['/', ['text/html; charset=utf-8', html]],
@@ -19,7 +20,6 @@ function createSimulator(database, options) {
     ['/order-seed.js', ['text/javascript; charset=utf-8', readFileSync(join(__dirname, 'seed.js'))]],
     ['/order-cart.js', ['text/javascript; charset=utf-8', readFileSync(join(__dirname, 'cart.js'))]]
   ]);
-  const store = openOrderStore(database, options);
 
   const server = createServer(async (request, response) => {
     response.setHeader('Content-Security-Policy', "connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
@@ -37,7 +37,7 @@ function createSimulator(database, options) {
       response.writeHead(200, { 'Content-Type': asset[0] }).end(asset[1]);
       return;
     }
-    const apiPath = '/api/simulated-orders';
+    const apiPath = checkout.apiPath;
     const statusPath = pathname.startsWith(apiPath + '/') ? pathname.slice(apiPath.length + 1) : '';
     const isStatus = request.method === 'GET' && statusPath;
     const isSubmission = request.method === 'POST' && pathname === apiPath;
@@ -73,11 +73,12 @@ function createSimulator(database, options) {
       try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
       catch { throw new OrderError(400, '订单 JSON 无效。'); }
       const receipt = await store.create(input);
-      const status = receipt.status === 'Draft' ? (receipt.replayed ? 200 : 201) : 202;
+      const status = receipt.status === 'Draft' ? (receipt.replayed ? 200 : 201)
+        : receipt.status === 'Rejected' ? 422 : 202;
       response.writeHead(status).end(JSON.stringify(receipt));
     } catch (error) {
       const status = error instanceof OrderError ? error.status : 500;
-      const message = status === 500 ? '模拟服务暂时不可用，请用同一份购物车重试。' : error.message;
+      const message = status === 500 ? '服务暂时不可用，请用同一份购物车重试。' : error.message;
       response.writeHead(status).end(JSON.stringify({ error: message }));
     }
   });
@@ -102,6 +103,13 @@ function createSimulator(database, options) {
   return server;
 }
 
+function createSimulator(database, options) {
+  return createCatalogServer(openOrderStore(database, options), {
+    simulationOnly: true, documentLabel: 'Sales Order', apiPath: '/api/simulated-orders',
+    demoCustomer, demoItems
+  });
+}
+
 if (require.main === module) {
   const database = process.argv[2] || join(__dirname, 'orders.sqlite');
   const port = process.argv[3] === undefined ? 8765 : Number(process.argv[3]);
@@ -109,4 +117,4 @@ if (require.main === module) {
   server.listen(port, '127.0.0.1', () => console.log('Roxy 模拟下单 http://127.0.0.1:' + server.address().port + '/'));
 }
 
-module.exports = { createSimulator };
+module.exports = { createSimulator, createCatalogServer };

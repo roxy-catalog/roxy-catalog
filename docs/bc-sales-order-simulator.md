@@ -36,6 +36,8 @@ ROXY_SIMULATOR_LOSE_FIRST_RECEIPT=1 node order-simulator/server.cjs /tmp/roxy-ti
 
 ## IT 批准后的 Sandbox 接入
 
+代码和命令见 [BC API 接入说明](bc-api-connection.md)。
+
 1. 确认公司允许的数据入口，使用企业托管服务或 Power Automate 中已批准的 BC 连接器。由 IT 在 Sandbox 配置公司范围和最小权限。使用公司指定的业务规则决定是否需要 Variant、Ship-to、Location 或客户采购单号。
 2. 先用授权的只读接口核对客户、Item、单位和地址。确认标准 Sales Order API 能满足公司仍在使用的字段，尤其是 Ship-to Code 和可能必填的 Variant。缺少字段时，请 IT 确认获准的扩展或映射。
 3. 写入前在 Sandbox 单独核对如何原子地创建单头与商品行。微软支持 OData transactional $batch，但事务边界受 AL 代码提交影响。在授权验收中让最后一行失败，再读取核对是否出现部分订单。不能确认时，不把该写入路径用于自动下单。

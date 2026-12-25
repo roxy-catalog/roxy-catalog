@@ -36,3 +36,5 @@ jobs:
         run: node tests/bc-order-preview.browser.cjs
       - name: Run simulated Sales Order checkout in Chromium
         run: node tests/order-simulator.browser.cjs
+      - name: Run Roxy Cart with the BC API contract double
+        run: node tests/bc-integration.browser.cjs
