@@ -37,7 +37,7 @@
     });
     const seenItems = Object.create(null);
     lines.forEach(function (line) {
-      const key = line.itemNumber.toUpperCase() + '\\u0000' + line.unitOfMeasureCode;
+      const key = JSON.stringify([line.itemNumber.toUpperCase(), line.unitOfMeasureCode]);
       if (line.itemNumber && line.unitOfMeasureCode) {
         if (seenItems[key]) warnings.push('第 ' + seenItems[key] + ' 行和第 ' + line.lineNo + ' 行的 SKU 与单位相同，请确认是否需要重复下单。');
         else seenItems[key] = line.lineNo;
@@ -132,6 +132,7 @@
       if (copyStatus) copyStatus.textContent = '';
       if (nextStep) nextStep.textContent = '请先修正订单信息。';
       if (details) details.textContent = '';
+      if (checklist) checklist.textContent = '';
       console.error('BC preview failed', err);
     }
   });
