@@ -137,7 +137,7 @@ document.getElementById('columns').onclick=async()=>{
 
 // Highlight only the matching column header and first row cell; never focus, click, type or save.
 function locateBcLineColumns() {
-  const normalized=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+  const norm=v=>String(v||'').replace(/\\s+/g,' ').trim().toLowerCase();
   const wanted={
     type:['type','类型'],
     item:['no.','no','item no.','item number','商品编号'],
@@ -145,23 +145,28 @@ function locateBcLineColumns() {
     unit:['unit of measure code','unit of measure','uom','单位']
   };
   const tables=[...document.querySelectorAll('table')];
-  const candidates=tables.map((table,index)=>{
+  const diagnostics=[];
+  const candidates=[];
+  for(const [index,table] of tables.entries()){
     const heads=[...table.querySelectorAll('th,[role="columnheader"]')];
-    const fields={};
+    const fields={},counts={};
     for(const [key,labels] of Object.entries(wanted)){
-      const matched=heads.filter(h=>labels.includes(normalized(h.getAttribute('aria-label')||h.textContent)));
-      if(matched.length===1)fields[key]=matched[0];
+      const matches=heads.filter(h=>labels.includes(norm(h.getAttribute('aria-label')||h.textContent)));
+      counts[key]=matches.length;
+      if(matches.length===1)fields[key]=matches[0];
     }
-    return {table,index,fields,score:Object.keys(fields).length};
-  }).filter(t=>t.score===4);
-  if(candidates.length!==1)return {found:false,matchedTableCount:candidates.length};
+    const score=Object.keys(fields).length;
+    diagnostics.push({tableIndex:index,score,counts,headerCount:heads.length});
+    if(score===4)candidates.push({table,index,fields});
+  }
+  if(candidates.length!==1)return {found:false,matchedTableCount:candidates.length,
+    diagnostics:diagnostics.filter(d=>d.score>0).slice(0,8),readOnly:true};
   const {table,index,fields}=candidates[0];
   const positions={};
   const firstRow=[...table.querySelectorAll('tr')].find(tr=>tr.querySelector('td'));
   for(const [key,head] of Object.entries(fields)){
     const column=head.cellIndex;
     const cell=firstRow?.cells?.[column]||null;
-    // Mark the header only: this is visual, temporary and cannot edit quote values.
     head.style.outline='3px solid #e0a100';
     positions[key]={cellIndex:column,firstRowCellFound:!!cell,
       firstRowEditorCount:cell?.querySelectorAll('input,textarea,[role="textbox"],[role="combobox"]')?.length||0};
@@ -174,7 +179,7 @@ document.getElementById('locate').onclick=async()=>{
     if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
     const frames=await chrome.scripting.executeScript({target:{tabId:t.id,allFrames:true},func:locateBcLineColumns});
     const matches=frames.filter(f=>f.result?.found);
-    if(matches.length!==1)throw Error('匹配到 '+matches.length+' 个 Lines 表格，拒绝猜测');
+    if(matches.length!==1){\n      const details=frames.map(f=>({frameId:f.frameId,...f.result}));\n      await navigator.clipboard.writeText(JSON.stringify({schema:'roxy-bc-locator-debug-v2',mode:'read_only',frames:details},null,2));\n      set('定位未成功，已复制匿名定位调试结果（v2）。请直接粘贴到聊天中。');\n      return;\n    }
     const result={schema:'roxy-bc-lines-locator-v1',frameId:matches[0].frameId,...matches[0].result};
     await navigator.clipboard.writeText(JSON.stringify(result,null,2));
     set('已高亮四个 Lines 列表头，并复制匿名定位结果。没有输入或保存。请粘贴到聊天中。');
