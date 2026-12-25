@@ -59,3 +59,15 @@ document.getElementById('locate').onclick=async()=>{
     set(result?.ok?'已在 BC 页面高亮 Type 输入框。没有填写或保存数据。':'无法可靠定位：'+(result?.error||'未知错误')+'（候选数：'+(result?.count??'?')+'）');
   }catch(e){set('定位失败：'+e.message)}
 };
+
+// Copy only allowlisted structural metadata; no BC cell content or values.
+document.getElementById('columns').onclick=async()=>{
+  try {
+    const t=await tab();
+    if(new URL(t.url).hostname!=='businesscentral.dynamics.com')throw Error('请打开 BC Sales Quote');
+    const r=await chrome.tabs.sendMessage(t.id,{type:'ROXY_BC_COLUMNS'});
+    if(!r?.ok)throw Error(r?.error||'诊断失败');
+    await navigator.clipboard.writeText(JSON.stringify(r,null,2));
+    set('已复制 Type、No.、Quantity、Unit of Measure 的匿名结构诊断。请粘贴到聊天中。');
+  }catch(e){set('列结构诊断失败：'+e.message)}
+};
