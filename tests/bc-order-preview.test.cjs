@@ -50,7 +50,7 @@ test('empty cart is rejected', () => {
   assert.match(result.errors.join(' '), /购物车/);
 });
 test('invalid SKU quantity and UOM are rejected', () => {
-  const { result } = run({ no: '100139' }, [item('', 0, 'EA'), item('ABC', 1.5, 'CS')]);
+  const { result } = run({ no: '100139' }, [item('', 0, '123'), item('ABC', 1.5, 'CS')]);
   assert.equal(result.valid, false);
   assert.equal(result.errors.length, 4);
 });
@@ -68,4 +68,15 @@ test('index.html wires the preview and retains six-column BC paste export', () =
   }
   assert.ok(html.includes('<script src="bc-order-preview.js" defer></script>'));
   assert.ok(html.includes("['Item','',p.sku,'',qty,unit||unitOf(p.sku)].join('\\t')"), 'six-column paste export changed');
+});
+
+test('catalog base UOM other than CS/PK is supported', () => {
+  const { result } = run({ no: '100139' }, [item('105059A', 2, 'EA')]);
+  assert.equal(result.valid, true);
+  assert.equal(result.preview.lines[0].unitOfMeasureCode, 'EA');
+});
+test('quantity over cart maximum is rejected', () => {
+  const { result } = run({ no: '100139' }, [item('105059A', 10000, 'CS')]);
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join(' '), /9999/);
 });
