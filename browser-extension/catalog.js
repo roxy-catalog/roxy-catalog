@@ -1,8 +1,30 @@
 'use strict';
-// Reads the existing six-column export through the catalog's own export control.
-// It never accesses credentials, cookies, or unrelated page data.
+// User-triggered bridge to the Catalog's own validateExport() logic.
+// No injected executable script and no credential access.
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (message?.type !== 'ROXY_CATALOG_STATUS') return;
-  const candidates = [...document.querySelectorAll('button')].filter(b => /复制.*(BC|商品|订单)|导出.*(BC|订单)/i.test(b.textContent || ''));
-  respond({ok:true,title:document.title,exportButtons:candidates.map(b=>(b.textContent||'').trim()).slice(0,8),note:'此版本仅探测页面；不自动触发剪贴板或购物车操作。'});
+  if (message?.type !== 'ROXY_CATALOG_CAPTURE') return;
+  let finished = false;
+  const finish = result => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    document.removeEventListener('roxy-bc-extension-response', onResult);
+    respond(result);
+  };
+  const onResult = event => {
+    const data = event.detail;
+    if (!data?.ok) return finish({ok:false,error:data?.error||'购物车未准备好'});
+    if (!/^\d{1,20}$/.test(data.customerNumber) ||
+        !Array.isArray(data.lines) || data.lines.length < 1 || data.lines.length > 50 ||
+        data.lines.some(l => !/^[a-z0-9-]{1,20}$/i.test(l.sku) || !Number.isInteger(l.quantity) ||
+          l.quantity < 1 || l.quantity > 9999 || !/^[a-z0-9-]{1,10}$/i.test(l.unit))) {
+      return finish({ok:false,error:'购物车数据校验未通过'});
+    }
+    finish({ok:true,customerNumber:data.customerNumber,lines:data.lines,
+      tsv:data.lines.map(l=>['Item','',l.sku,'',l.quantity,l.unit].join('\t')).join('\n')});
+  };
+  document.addEventListener('roxy-bc-extension-response',onResult);
+  const timer=setTimeout(()=>finish({ok:false,error:'当前 Catalog 不支持扩展读取，请刷新测试版网页'}),3000);
+  document.dispatchEvent(new Event('roxy-bc-extension-request'));
+  return true;
 });
