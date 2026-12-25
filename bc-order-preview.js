@@ -7,6 +7,8 @@
   const summary = document.getElementById('bcPreviewSummary');
   const details = document.getElementById('bcPreviewDetails');
   const paste = document.getElementById('bcPreviewPaste');
+  const copy = document.getElementById('bcPreviewCopy');
+  const copyStatus = document.getElementById('bcPreviewCopyStatus');
   if (!btn || !panel || !output || !summary) return;
 
   function buildPreview(customer, rows) {
@@ -43,6 +45,8 @@
     summary.textContent = '';
     if (details) details.textContent = '';
     if (paste) paste.value = '';
+    if (copy) copy.disabled = true;
+    if (copyStatus) copyStatus.textContent = '';
   };
 
   btn.addEventListener('click', function () {
@@ -78,6 +82,8 @@
       if (paste) paste.value = result.valid ? result.preview.lines.map(function (line) {
         return ['Item', '', line.itemNumber, '', line.quantity, line.unitOfMeasureCode].join('\t');
       }).join('\n') : '';
+      if (copy) copy.disabled = !result.valid || !paste || !paste.value;
+      if (copyStatus) copyStatus.textContent = '';
       output.value = JSON.stringify(result, null, 2);
       panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (err) {
@@ -85,8 +91,19 @@
       summary.textContent = '预览失败，请检查客户及购物车数据。';
       output.value = '';
       if (paste) paste.value = '';
+      if (copy) copy.disabled = true;
+      if (copyStatus) copyStatus.textContent = '';
       if (details) details.textContent = '';
       console.error('BC preview failed', err);
+    }
+  });
+  if (copy && paste) copy.addEventListener('click', async function () {
+    if (copy.disabled || !paste.value) return;
+    try {
+      await navigator.clipboard.writeText(paste.value);
+      if (copyStatus) copyStatus.textContent = '已复制。请在 BC 商品行第一格（Type）粘贴并核对。';
+    } catch (err) {
+      if (copyStatus) copyStatus.textContent = '浏览器未允许自动复制。请展开六列内容手动选择并复制。';
     }
   });
 })();
