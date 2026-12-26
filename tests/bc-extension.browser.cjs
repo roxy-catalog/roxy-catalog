@@ -334,7 +334,7 @@ async function packagedExtension(mode, savedQuantity) {
         await page.route('**/*', route => {
           const u=route.request().url();
           if(u===shellUrl) return route.fulfill({contentType:'text/html',body:'<iframe src="'+frameUrl+'" style="width:1100px;height:580px"></iframe>'});
-          if(u===frameUrl) return route.fulfill({contentType:'text/html',body:html});
+          if(u===frameUrl) return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
           return route.abort();
         });
         await page.goto(shellUrl);
