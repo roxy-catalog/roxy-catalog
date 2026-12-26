@@ -13,11 +13,11 @@ const extensionPopup = sender => sender.id === chrome.runtime.id && sender.url =
 const sameDocument = sender => active && sender.tab?.id === active.tabId && sender.documentId === active.documentId;
 const runMessages = new Set(['ROXY_FILL_GATE', 'ROXY_FILL_PROGRESS', 'ROXY_FILL_VERIFY_SAVED']);
 
-function authorizedTab(tab) {
+function authorizedTab(tab, target = {kind:'quote',number:quote}) {
   if (!tab?.url || !tab.active) return false;
   const url = new URL(tab.url);
   return url.origin === 'https://businesscentral.dynamics.com' &&
-    /\/Production\/?$/i.test(url.pathname) && url.searchParams.get('page') === '41';
+    /\/Production\/?$/i.test(url.pathname) && url.searchParams.get('page') === (target.kind === 'order' ? '42' : '41');
   // Exact quote identity comes from the pinned BC document's read-only probe.
 }
 
@@ -41,7 +41,7 @@ async function saveReport(patch) {
 
 async function foreground(run) {
   const tab = await chrome.tabs.get(run.tabId);
-  if (active !== run || run.cancelled || tab.url !== run.url || !authorizedTab(tab)) {
+  if (active !== run || run.cancelled || tab.url !== run.url || !authorizedTab(tab, run.target)) {
     throw Error(run.reason || 'BC 标签页已切换或导航。');
   }
   const windowInfo = await chrome.windows.get(run.windowId);
@@ -89,7 +89,7 @@ async function verifySavedLine(run, sku) {
         const candidates = frames.filter(frame => frame.result?.ready && frame.documentId);
         if (candidates.length === 1) {
           return await chrome.tabs.sendMessage(view.id, {
-            type: 'ROXY_FILL_READ_SAVED', line, customer: run.customer, shipToCode: run.shipToCode
+            type: 'ROXY_FILL_READ_SAVED', line, customer: run.customer, shipToCode: run.shipToCode, target: run.target
           }, { documentId: candidates[0].documentId }) || { state: 'unavailable' };
         }
         if (candidates.length > 1) return { state: 'unavailable' };
@@ -109,7 +109,7 @@ async function launch(run) {
     await waitForForeground(run);
     run.waitingForFocus = false;
     const result = await chrome.tabs.sendMessage(run.tabId, {
-      type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: run.customer, shipToCode: run.shipToCode
+      type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: run.customer, shipToCode: run.shipToCode, target: run.target
     }, { documentId: run.documentId });
     await ordered(() => finish(run, result || { ok: false, error: '框架未返回结果。' }));
   } catch (error) {
@@ -119,16 +119,21 @@ async function launch(run) {
 
 async function prepare(message) {
   if (active) throw Error('已有任务在执行。');
-  if (message.confirmed !== true) throw Error('请先确认生产报价单测试。');
+  if (message.confirmed !== true) throw Error('请先确认生产单据测试。');
+  const target = message.kind === 'order' ? {kind:'order',number:String(message.orderNumber||'').trim().toUpperCase()} : {kind:'quote',number:quote};
+  if (target.kind === 'order' && !/^S\d{5,15}$/.test(target.number)) throw Error('请输入 BC 当前新空白 Sales Order 的准确编号。');
   const { cart } = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('购物车预览已变化。请重新读取并确认。');
   const lines = normalize(cart, message.first === true);
   const shipToCode = cart.shipToCode == null ? '' : cart.shipToCode;
   if (typeof shipToCode !== 'string' || !/^[a-z0-9 ._-]{0,20}$/i.test(shipToCode.trim())) throw Error('Ship-to Code 格式无效。');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!authorizedTab(tab)) throw Error('请在当前 Chrome 标签页打开生产环境 Sales Quote Q00000109。');
-  const { attemptedSkus = [] } = await chrome.storage.local.get('attemptedSkus');
-  const blocked = lines.find(line => attemptedSkus.includes(line.sku));
+  if (!authorizedTab(tab,target)) throw Error('请打开已确认的 Production ' + target.number + ' 单据。');
+  const u = new URL(tab.url);
+  const attemptStorage = target.kind === 'order' ? 'attemptedOrderSkus' : 'attemptedSkus';
+  const attemptPrefix = target.kind === 'order' ? JSON.stringify([u.origin,u.pathname,u.searchParams.get('company'),target.number])+':' : '';
+  const attemptedSkus = (await chrome.storage.local.get(attemptStorage))[attemptStorage] || [];
+  const blocked = lines.find(line => attemptedSkus.includes(attemptPrefix + line.sku));
   if (blocked) throw Error('SKU ' + blocked.sku + ' 之前已尝试。请在 BC 核对该行，扩展不会重写或补单。');
   // All frames are inspected read-only. The selected document ID is never replaced mid-run.
   const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['fill.js'] });
@@ -136,16 +141,22 @@ async function prepare(message) {
   if (candidates.length !== 1 || candidates[0].result.blankRows < 1) {
     throw Error('找不到唯一的报价单 Lines 网格及空白行。请检查诊断或 BC 的编辑状态。');
   }
-  const shipping = candidates[0].result.shipping;
+  const result = candidates[0].result;
+  if (target.kind === 'order' && (result.documentKind !== 'order' || result.documentNumber !== target.number ||
+        result.orderStatus !== 'open' || result.emptyOrder !== true || !result.customerReadable)) {
+    throw Error('仅允许已核对单号、Open 状态、已选择客户的新空白 Sales Order。未写入任何数据。');
+  }
+  if (target.kind === 'quote' && result.documentKind && result.documentKind !== 'quote') throw Error('目标不是已授权报价单。');
+  const shipping = result.shipping;
   if (shipToCode.trim() && (shipping?.mode !== 'alternate' || String(shipping?.code || '').trim().toUpperCase() !== shipToCode.trim().toUpperCase())) {
     throw Error('BC Ship-to 与购物车不匹配。请先在 BC 选择对应 Alternate Shipping Address，再开始填写。扩展未改动地址。');
   }
   active = { id: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId, url: tab.url,
-    documentId: candidates[0].documentId, lines, customer: cart.customerNumber, shipToCode: shipToCode.trim(), touched: new Set(), cancelled: false, waitingForFocus: true };
+    documentId: candidates[0].documentId, target, attemptStorage, attemptPrefix, lines, customer: cart.customerNumber, shipToCode: shipToCode.trim(), touched: new Set(), cancelled: false, waitingForFocus: true };
   const run = active;
   try {
     const needsFocus = !await foreground(run);
-    await saveReport({ state: 'running', quote, total: lines.length, completed: 0,
+    await saveReport({ state: 'running', quote: target.number, documentKind:target.kind, total: lines.length, completed: 0,
       stage: needsFocus ? 'foreground' : 'preflight' });
     return { run, needsFocus };
   } catch (error) {
@@ -227,9 +238,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (type !== 'ROXY_FILL_GATE' || active.waitingForFocus || !await foreground(active)) return { ok: false };
     if (message.sku && !active.touched.has(message.sku)) {
       if (!active.lines.some(line => line.sku === message.sku)) return { ok: false };
-      const { attemptedSkus = [] } = await chrome.storage.local.get('attemptedSkus');
-      if (attemptedSkus.includes(message.sku)) return { ok: false };
-      await chrome.storage.local.set({ attemptedSkus: [...attemptedSkus, message.sku] });
+      const storage = active.attemptStorage;
+      const attemptKey = active.attemptPrefix + message.sku;
+      const attemptedSkus = (await chrome.storage.local.get(storage))[storage] || [];
+      if (attemptedSkus.includes(attemptKey)) return { ok: false };
+      await chrome.storage.local.set({ [storage]: [...attemptedSkus, attemptKey] });
       active.touched.add(message.sku);
       await saveReport({ attempted: [...active.touched] });
     }

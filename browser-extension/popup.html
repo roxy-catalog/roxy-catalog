@@ -9,6 +9,7 @@
     h1 { font-size: 20px; margin-top: 0; }
     p { margin: 8px 0; }
     label { display: block; margin: 8px 0; }
+    [hidden] { display: none !important; }
     button { width: 100%; padding: 9px; margin: 4px 0; border: 0; border-radius: 7px; background: #205b47; color: #fff; cursor: pointer; }
     button:disabled { opacity: .5; cursor: default; }
     #stop { background: #a12d2b; }
@@ -22,12 +23,14 @@
   </style>
 </head>
 <body>
-  <h1>Roxy → BC 报价单</h1>
+  <h1>Roxy → BC 订单助手</h1>
   <button id="capture">读取 Catalog 购物车</button>
   <p id="cartSummary" aria-live="polite"></p>
   <ul id="preview" aria-label="待填写商品"></ul>
   <label><input type="checkbox" id="first" checked> 只填购物车第一行</label>
-  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong>Q00000109</strong> 填写上述商品行。BC 可能自动保存。</label>
+  <label>单据类型 <select id="kind"><option value="quote">Sales Quote（测试）</option><option value="order">Sales Order（新空白订单）</option></select></label>
+  <label id="orderLabel" hidden>当前订单编号<input id="orderNumber" maxlength="16" placeholder="S00000000" autocomplete="off"></label>
+  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行。BC 可能自动保存。</label>
   <button id="start" disabled>开始自动填写</button>
   <button id="stop" hidden>停止填写</button>
   <p id="runOutput" role="status"></p>

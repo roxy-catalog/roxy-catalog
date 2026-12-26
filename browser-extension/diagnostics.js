@@ -13,6 +13,10 @@ async function inspectBcFrames() {
   const frames = results.filter(entry => entry.result?.readOnly).map(({ frameId, result }) => ({
     frameId,
     quote: result.confirmedQuote,
+    order: result.documentKind === 'order',
+    orderStatus: result.orderStatus || null,
+    emptyOrder: !!result.emptyOrder,
+    customerReadable: !!result.customerReadable,
     linesGridFound: result.ready,
     blankRows: result.blankRows,
     childIframeCount: result.childIframeCount,
@@ -20,12 +24,14 @@ async function inspectBcFrames() {
     shipToMatch: expected ? (result.shipping?.mode === 'alternate' && String(result.shipping?.code || '').trim().toUpperCase() === expected) : null
   }));
   const quoteFrameCount = frames.filter(frame => frame.quote).length;
+  const orderFrameCount = frames.filter(frame => frame.order).length;
   const linesFrameCount = frames.filter(frame => frame.linesGridFound).length;
   return {
     schema: 'roxy-bc-frame-readiness-v2',
     mode: 'read_only',
     inspectedFrameCount: frames.length,
     quoteFrameCount,
+    orderFrameCount,
     linesFrameCount,
     blankRowsFound: linesFrameCount === 1 && frames.some(frame => frame.linesGridFound && frame.blankRows > 0),
     frames
@@ -34,6 +40,10 @@ async function inspectBcFrames() {
 
 function describeBcFrames(report) {
   if (report.linesFrameCount > 1) return '找到多个 Lines 框架，无法确定唯一目标。';
+  if (report.orderFrameCount === 1) {
+    const frame = report.frames.find(f => f.order);
+    return frame.orderStatus === 'open' && frame.emptyOrder && frame.customerReadable && report.blankRowsFound ? '已识别 Open 新空白 Sales Order 与客户。此次检查只读。' : '已识别 Sales Order；当前不是可填写的新空白订单，或客户编号尚未展开。此次检查只读。';
+  }
   if (!report.quoteFrameCount) return '可访问的框架中未识别到已授权的生产报价单。';
   if (!report.linesFrameCount) return '已识别报价单，尚未找到唯一 Lines 网格。';
   if (!report.blankRowsFound) return '已识别 Lines 网格，未看到可用空白行。';

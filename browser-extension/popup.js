@@ -34,6 +34,8 @@ const first = document.getElementById('first');
 const preview = document.getElementById('preview');
 const summary = document.getElementById('cartSummary');
 const runOutput = document.getElementById('runOutput');
+const kind = document.getElementById('kind'), orderNumber = document.getElementById('orderNumber');
+const orderLabel = document.getElementById('orderLabel'), documentTarget = document.getElementById('documentTarget');
 let pending = false;
 let captureId;
 
@@ -54,7 +56,11 @@ async function render() {
     row.textContent = line.sku + ' × ' + line.quantity + ' ' + line.unit;
     preview.append(row);
   }
-  start.disabled = pending || running || !captureId || !confirmWrite.checked;
+  const order = kind.value === 'order';
+  orderLabel.hidden = !order;
+  documentTarget.textContent = order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
+  kind.disabled = orderNumber.disabled = running;
+  start.disabled = pending || running || !captureId || !confirmWrite.checked || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
   first.disabled = running;
   stop.hidden = !running;
   const report = fillReport;
@@ -73,7 +79,7 @@ start.onclick = async () => {
   if (pending || !confirmWrite.checked) return;
   pending = true;
   try {
-    const response = await chrome.runtime.sendMessage({ type: 'ROXY_FILL_START', confirmed: true, first: first.checked, captureId });
+    const response = await chrome.runtime.sendMessage({ type: 'ROXY_FILL_START', confirmed: true, first: first.checked, captureId, kind:kind.value, orderNumber:orderNumber.value });
     if (!response?.ok) throw Error(response?.error || '无法启动。');
     confirmWrite.checked = false;
     set('');
@@ -85,7 +91,7 @@ stop.onclick = async () => {
   await chrome.runtime.sendMessage({ type: 'ROXY_FILL_STOP' });
   set('已请求停止，请等候 BC 返回结果。');
 };
-first.onchange = () => { confirmWrite.checked = false; render(); };
+first.onchange = kind.onchange = orderNumber.oninput = () => { confirmWrite.checked = false; render(); };
 confirmWrite.onchange = render;
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && (changes.cart || changes.fillReport)) render();

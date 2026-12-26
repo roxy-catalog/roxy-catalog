@@ -11,7 +11,7 @@ const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' 
 const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
 const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
 
-function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode } = {}) {
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {} } = {}) {
   const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
   const session = { cart: {
     ok: true, captureId: 'cart-1', customerNumber: '100139', shipToCode, lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
@@ -64,7 +64,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
         assert.equal(options.target.allFrames, true);
         assert.deepEqual([...options.files], ['fill.js']);
         const documents = options.target.tabId === reader?.id ? ['saved-frame'] : candidates;
-        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, shipping } }));
+        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, shipping, ...docDetails } }));
       }
     }
   };
@@ -188,4 +188,28 @@ test('explicit Ship-to must be an exact alternate shipping code before any write
   await ok.dispatched;
   assert.equal(ok.messages[0].message.shipToCode,'S01');
   ok.finish({ok:true,completed:1});
+});
+
+
+test('Sales Order mode rejects all but the explicitly numbered Open empty order', async () => {
+  const activeUrl=url.replace('page=41','page=42')+'&company=Demo%20Company';
+  const good={documentKind:'order',documentNumber:'S12345678',orderStatus:'open',emptyOrder:true,customerReadable:true};
+  const orderStart={...start,kind:'order',orderNumber:'S12345678'};
+  for (const patch of [{documentNumber:'S99999999'},{orderStatus:'released'},{emptyOrder:false},{customerReadable:false},{documentKind:'quote'}]) {
+    const s=harness({activeUrl,docDetails:{...good,...patch}});
+    assert.equal((await s.send(orderStart)).ok,false);
+    assert.equal(s.messages.length,0);
+  }
+  const s=harness({activeUrl,docDetails:good});
+  assert.equal((await s.send({...orderStart,orderNumber:''})).ok,false);
+  assert.equal((await s.send(start)).ok,false);
+  assert.equal((await s.send(orderStart)).ok,true);
+  await s.dispatched;
+  assert.deepEqual({...s.messages[0].message.target},{kind:'order',number:'S12345678'});
+  const {runId}=s.messages[0].message;
+  assert.equal((await s.send(gate(runId),sender('quote-frame'))).ok,true);
+  assert.equal(s.local.attemptedSkus,undefined);
+  assert.equal(s.local.attemptedOrderSkus.length,1);
+  assert.ok(s.local.attemptedOrderSkus[0].endsWith('S12345678"]:101001A'));
+  s.finish({ok:true,completed:1});
 });

@@ -324,6 +324,41 @@ async function packagedExtension(mode, savedQuantity) {
         console.log('PASS ' + mode);
       } finally { await page.close(); }
     }
+    // Real Sales Order heading format, status and existing-row guards.
+    for (const mode of ['empty Open','released','existing lines','wrong number']) {
+      const page=await browser.newPage();
+      try {
+        let html=fixture('success').replace('<h1>Sales Quote</h1><h2>Q00000109</h2>',
+          '<h1>Sales Order</h1><h2>S12345678 ∙ Test Customer</h2><span id="statuslbl">Status</span><span id="statusee">'+(mode==='released'?'Released':'Open')+'</span>');
+        if(mode!=='existing lines') html=html.replace("let model = [{ type: 'Item', item: existing, description: 'Existing product', qty: '1', unit: 'CS' }, {}, {}, {}];","let model = [{}, {}, {}, {}];");
+        await page.route('**/*', route => {
+          const u=route.request().url();
+          if(u===shellUrl) return route.fulfill({contentType:'text/html',body:'<iframe src="'+frameUrl+'" style="width:1100px;height:580px"></iframe>'});
+          if(u===frameUrl) return route.fulfill({contentType:'text/html',body:html});
+          return route.abort();
+        });
+        await page.goto(shellUrl);
+        const frame=page.frames().find(f=>f.url()===frameUrl);
+        await frame.evaluate(()=>{window.chrome={runtime:{onMessage:{addListener(){}}}}});
+        await frame.addScriptTag({path:extensionScript});
+        const result=await frame.evaluate(async mode=>{
+          const found=window.roxyQuoteFill.inspect();
+          const run=await window.roxyQuoteFill.fill([{sku:'101001A',quantity:2,unit:'PK'}],'100139',async()=>true,()=>{},()=>false,
+            {waitMs:650,stableMs:45,pollMs:10},undefined,'S01',{kind:'order',number:mode==='wrong number'?'S99999999':'S12345678'});
+          return {found,run,after:window.readFixture()};
+        },mode);
+        assert.equal(result.found.documentKind,'order');
+        assert.equal(result.found.documentNumber,'S12345678');
+        assert.equal(result.found.emptyOrder,mode!=='existing lines');
+        assert.equal(result.run.ok,mode==='empty Open',JSON.stringify({mode,result}));
+        if(mode==='empty Open') {
+          assert.equal(result.after.model.filter(r=>r.item==='101001A'&&r.qty==='2'&&r.unit==='PK').length,1);
+        } else {
+          assert.equal(result.after.interactions.length,0);
+        }
+        console.log('PASS order '+mode);
+      } finally {await page.close();}
+    }
   } finally { await browser.close(); }
   await packagedExtension('success', true);
   await packagedExtension('stale display', true);
