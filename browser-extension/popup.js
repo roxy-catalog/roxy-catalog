@@ -47,7 +47,7 @@ async function render() {
   const running = fillReport?.state === 'running';
   if (captureId !== cart?.captureId) confirmWrite.checked = false;
   captureId = cart?.captureId;
-  summary.textContent = cart?.ok ? '客户 ' + cart.customerNumber + ' · ' + cart.lines.length + ' 行' : '尚未读取购物车';
+  summary.textContent = cart?.ok ? '客户 ' + cart.customerNumber + ' · ' + cart.lines.length + ' 行 · Ship-to: ' + (cart.shipToCode || '未指定（人工核对）') : '尚未读取购物车';
   preview.replaceChildren();
   for (const line of (cart?.lines || []).slice(0, first.checked ? 1 : 50)) {
     const row = document.createElement('li');

@@ -89,7 +89,7 @@ async function verifySavedLine(run, sku) {
         const candidates = frames.filter(frame => frame.result?.ready && frame.documentId);
         if (candidates.length === 1) {
           return await chrome.tabs.sendMessage(view.id, {
-            type: 'ROXY_FILL_READ_SAVED', line, customer: run.customer
+            type: 'ROXY_FILL_READ_SAVED', line, customer: run.customer, shipToCode: run.shipToCode
           }, { documentId: candidates[0].documentId }) || { state: 'unavailable' };
         }
         if (candidates.length > 1) return { state: 'unavailable' };
@@ -109,7 +109,7 @@ async function launch(run) {
     await waitForForeground(run);
     run.waitingForFocus = false;
     const result = await chrome.tabs.sendMessage(run.tabId, {
-      type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: run.customer
+      type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: run.customer, shipToCode: run.shipToCode
     }, { documentId: run.documentId });
     await ordered(() => finish(run, result || { ok: false, error: '框架未返回结果。' }));
   } catch (error) {
@@ -123,6 +123,8 @@ async function prepare(message) {
   const { cart } = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('购物车预览已变化。请重新读取并确认。');
   const lines = normalize(cart, message.first === true);
+  const shipToCode = cart.shipToCode == null ? '' : cart.shipToCode;
+  if (typeof shipToCode !== 'string' || !/^[a-z0-9 ._-]{0,20}$/i.test(shipToCode.trim())) throw Error('Ship-to Code 格式无效。');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!authorizedTab(tab)) throw Error('请在当前 Chrome 标签页打开生产环境 Sales Quote Q00000109。');
   const { attemptedSkus = [] } = await chrome.storage.local.get('attemptedSkus');
@@ -134,8 +136,12 @@ async function prepare(message) {
   if (candidates.length !== 1 || candidates[0].result.blankRows < 1) {
     throw Error('找不到唯一的报价单 Lines 网格及空白行。请检查诊断或 BC 的编辑状态。');
   }
+  const shipping = candidates[0].result.shipping;
+  if (shipToCode.trim() && (shipping?.mode !== 'alternate' || String(shipping?.code || '').trim().toUpperCase() !== shipToCode.trim().toUpperCase())) {
+    throw Error('BC Ship-to 与购物车不匹配。请先在 BC 选择对应 Alternate Shipping Address，再开始填写。扩展未改动地址。');
+  }
   active = { id: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId, url: tab.url,
-    documentId: candidates[0].documentId, lines, customer: cart.customerNumber, touched: new Set(), cancelled: false, waitingForFocus: true };
+    documentId: candidates[0].documentId, lines, customer: cart.customerNumber, shipToCode: shipToCode.trim(), touched: new Set(), cancelled: false, waitingForFocus: true };
   const run = active;
   try {
     const needsFocus = !await foreground(run);

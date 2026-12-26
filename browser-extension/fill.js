@@ -117,6 +117,33 @@
     return clean(control?.matches(editorSelector) ? control.value : control?.innerText);
   }
 
+  // Read only. Scope the Code control to the Shipping band, never Bill-to or Shipment Method.
+  function shipping(scope) {
+    if (!scope) return { mode: 'unknown', code: null };
+    const label = input => clean((input.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+      .map(id => document.getElementById(id)?.textContent || '').join(' ') ||
+      input.getAttribute('aria-label') || [...(input.labels || [])].map(el => el.textContent).join(' '));
+    const select = one(shown(scope, 'select').filter(input => matches(label(input), ['ship-to', '送货至'])));
+    if (!select) return { mode: 'unknown', code: null };
+    const name = clean(select.selectedOptions[0]?.textContent).toLowerCase();
+    const mode = name === 'alternate shipping address' ? 'alternate' :
+      name === 'default (sell-to address)' ? 'default' : name === 'custom address' ? 'custom' : 'unknown';
+    if (mode !== 'alternate') return { mode, code: null };
+    const band = select.closest('.ms-nav-band-container');
+    if (!band || !scope.contains(band)) return { mode, code: null };
+    const caption = one(shown(band, '[id$="lbl"]').filter(el => matches(el.textContent, ['code', '代码'])));
+    const control = caption && document.getElementById(caption.id.slice(0, -3) + 'ee');
+    if (!visible(control) || !band.contains(control)) return { mode, code: null };
+    const code = clean(control.matches(editorSelector) ? control.value : control.innerText);
+    return { mode, code: code && !/^\((blank|空白)\)$/i.test(code) ? code : null };
+  }
+
+  const shippingMatches = (scope, expected) => {
+    if (!expected) return true; // Existing manual address workflow; never assume a blank cart code means default.
+    const actual = shipping(scope);
+    return actual.mode === 'alternate' && key(actual.code) === key(expected);
+  };
+
   function inspect() {
     const scope = card();
     const context = scope && findGrid(scope);
@@ -124,6 +151,7 @@
       confirmedQuote: Boolean(scope),
       ready: Boolean(context),
       blankRows: context ? dataRows(context.grid).filter(row => blank(context, row)).length : 0,
+      shipping: shipping(scope),
       childIframeCount: document.querySelectorAll('iframe').length,
       readOnly: true
     };
@@ -134,11 +162,12 @@
     return /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.0+)?$/.test(raw) ? Number(raw.replaceAll(',', '')) : null;
   }
 
-  function readSavedLine(line, expectedCustomer) {
+  function readSavedLine(line, expectedCustomer, expectedShipTo) {
     const scope = card();
     const context = scope && findGrid(scope);
     if (!context) return { state: 'unavailable' };
     if (customer(scope) !== expectedCustomer) return { state: 'customer_unverified' };
+    if (!shippingMatches(scope, expectedShipTo)) return { state: 'ship_to_unverified' };
     const rows = dataRows(context.grid).filter(row => key(readRow(context, row).item) === key(line.sku));
     if (rows.length > 1) return { state: 'duplicate' };
     if (!rows.length) return { state: 'not_visible' };
@@ -234,7 +263,7 @@
 
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-  async function fill(lines, cartCustomer, gate, report, aborted, timing = {}, readBack) {
+  async function fill(lines, cartCustomer, gate, report, aborted, timing = {}, readBack, expectedShipTo) {
     const waitMs = timing.waitMs ?? 6500;
     const stableMs = timing.stableMs ?? 500;
     const pollMs = timing.pollMs ?? 70;
@@ -251,6 +280,7 @@
       if (aborted() || document.visibilityState !== 'visible') throw problem('stopped', '已停止填写。');
       if (startedAt !== location.href || !context || card() !== scope || !context.grid.isConnected ||
         findGrid(scope)?.table !== context.table) throw problem('frame_changed', '报价单或 Lines 网格已变更。');
+      if (!shippingMatches(scope, expectedShipTo)) throw problem('ship_to_mismatch', '报价单 Ship-to 与购物车不匹配；未自动更改地址。');
       if (shown(document, '[role="dialog"],[role="alertdialog"]').some(node => !node.contains(context.grid))) {
         throw problem('bc_dialog', 'BC 打开了对话框，需人工核对。');
       }
@@ -527,7 +557,7 @@
       return;
     }
     if (message?.type === 'ROXY_FILL_READ_SAVED') {
-      respond(readSavedLine(message.line, message.customer));
+      respond(readSavedLine(message.line, message.customer, message.shipToCode));
       return;
     }
     if (message?.type !== 'ROXY_FILL_RUN') return;
@@ -541,7 +571,7 @@
     const send = info => chrome.runtime.sendMessage({ ...info, runId: message.runId });
     fill(message.lines, message.customer, async sku => (await send({ type: 'ROXY_FILL_GATE', sku }))?.ok,
       progress => send({ type: 'ROXY_FILL_PROGRESS', progress }), () => cancelled, undefined,
-      sku => send({ type: 'ROXY_FILL_VERIFY_SAVED', sku }))
+      sku => send({ type: 'ROXY_FILL_VERIFY_SAVED', sku }), message.shipToCode)
       .then(respond)
       .finally(() => {
         window.removeEventListener('pagehide', stop);

@@ -840,6 +840,7 @@ document.addEventListener('roxy-bc-extension-request', () => {
     else detail={
       ok:true,
       customerNumber:String(v.cur.no||'').trim(),
+      shipToCode:String(v.cur.shipTo||'').trim(),
       lines:v.rows.map(({p,qty,unit})=>({sku:String(p.sku),quantity:Number(qty),unit:String(unit||unitOf(p.sku))})),
       tsv:orderPasteText(v.rows)
     };

@@ -11,10 +11,10 @@ const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' 
 const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
 const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
 
-function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true } = {}) {
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode } = {}) {
   const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
   const session = { cart: {
-    ok: true, captureId: 'cart-1', customerNumber: '100139', lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
+    ok: true, captureId: 'cart-1', customerNumber: '100139', shipToCode, lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
       { sku: '105059A', quantity: 3, unit: 'PK' }]
   } };
   if (sessionReport) session.fillReport = sessionReport;
@@ -64,7 +64,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
         assert.equal(options.target.allFrames, true);
         assert.deepEqual([...options.files], ['fill.js']);
         const documents = options.target.tabId === reader?.id ? ['saved-frame'] : candidates;
-        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1 } }));
+        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, shipping } }));
       }
     }
   };
@@ -174,4 +174,18 @@ test('reopens only a touched line in an inactive, independently pinned read-only
   assert.equal(readerMessages[0].message.customer, '100139');
   system.finish({ ok: true, completed: 1 });
   await system.send({ type: 'ROXY_FILL_STATUS' });
+});
+
+
+test('explicit Ship-to must be an exact alternate shipping code before any write', async () => {
+  for (const shipping of [undefined, {mode:'custom',code:'S01'}, {mode:'alternate',code:'S02'}, {mode:'alternate',code:null}]) {
+    const system=harness({shipping, shipToCode:'S01'});
+    assert.equal((await system.send(start)).ok,false);
+    assert.equal(system.messages.length,0);
+  }
+  const ok=harness({shipping:{mode:'alternate',code:'s01'},shipToCode:'S01'});
+  assert.equal((await ok.send(start)).ok,true);
+  await ok.dispatched;
+  assert.equal(ok.messages[0].message.shipToCode,'S01');
+  ok.finish({ok:true,completed:1});
 });

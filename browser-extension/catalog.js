@@ -18,12 +18,13 @@ if (!globalThis.roxyCatalogBridge) {
       const data = event.detail;
       if (!data?.ok) return finish({ok:false,error:data?.error||'购物车未准备好'});
       if (typeof data.customerNumber !== 'string' || !/^[a-z0-9-]{1,20}$/i.test(data.customerNumber) ||
+          (data.shipToCode != null && (typeof data.shipToCode !== 'string' || !/^[a-z0-9 ._-]{0,20}$/i.test(data.shipToCode.trim()))) ||
           !Array.isArray(data.lines) || data.lines.length < 1 || data.lines.length > 50 ||
           data.lines.some(l => typeof l?.sku !== 'string' || typeof l.unit !== 'string' || !/^[a-z0-9._-]{1,20}$/i.test(l.sku) || !Number.isInteger(l.quantity) ||
             l.quantity < 1 || l.quantity > 9999 || !/^[a-z0-9-]{1,10}$/i.test(l.unit))) {
         return finish({ok:false,error:'购物车数据校验未通过'});
       }
-      finish({ok:true,customerNumber:data.customerNumber,lines:data.lines,
+      finish({ok:true,customerNumber:data.customerNumber,shipToCode:(data.shipToCode||'').trim(),lines:data.lines,
         tsv:data.lines.map(l=>['Item','',l.sku,'',l.quantity,l.unit].join('\t')).join('\n')});
     };
     document.addEventListener('roxy-bc-extension-response',onResult);

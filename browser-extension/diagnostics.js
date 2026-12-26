@@ -8,12 +8,16 @@ async function inspectBcFrames() {
   const results = await chrome.scripting.executeScript({
     target: { tabId: t.id, allFrames: true }, files: ['fill.js']
   });
+  const { cart } = await chrome.storage.session.get('cart');
+  const expected = String(cart?.shipToCode || '').trim().toUpperCase();
   const frames = results.filter(entry => entry.result?.readOnly).map(({ frameId, result }) => ({
     frameId,
     quote: result.confirmedQuote,
     linesGridFound: result.ready,
     blankRows: result.blankRows,
-    childIframeCount: result.childIframeCount
+    childIframeCount: result.childIframeCount,
+    shipToMode: result.shipping?.mode || 'unknown',
+    shipToMatch: expected ? (result.shipping?.mode === 'alternate' && String(result.shipping?.code || '').trim().toUpperCase() === expected) : null
   }));
   const quoteFrameCount = frames.filter(frame => frame.quote).length;
   const linesFrameCount = frames.filter(frame => frame.linesGridFound).length;

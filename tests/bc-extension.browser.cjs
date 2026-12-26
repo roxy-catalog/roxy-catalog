@@ -17,6 +17,10 @@ function fixture(mode) {
   const headers = ['Error', 'Type', '', 'No.', 'Description', 'Variant Code', 'Quantity', 'Unit of Measure Code'];
   return `<!doctype html><main id="quote_form"><h1>Sales Quote</h1><h2>Q00000109</h2>
     <label for="customer">Customer No.</label><input id="customer" value="100139">
+    <div class="ms-nav-band-container"><label id="shipToHeaderlbl" for="shipToHeaderee">Ship-to</label>
+      <select id="shipToHeaderee" aria-labelledby="shipToHeaderlbl"><option>Default (Sell-to Address)</option><option selected>Alternate Shipping Address</option><option>Custom Address</option></select>
+      <label id="shipToCodelbl" for="shipToCodeee">Code</label><input id="shipToCodeee" value="S01"></div>
+    <div class="ms-nav-band-container"><label id="fakeBillCodelbl">Code</label><input id="fakeBillCodeee" value="S02"></div>
     <div role="grid" id="lines"><table><thead><tr>${headers.map(x => '<th>' + x + '</th>').join('')}</tr></thead></table>
     <table><tbody id="rows"></tbody></table></div></main>
     <script>
@@ -195,7 +199,7 @@ async function packagedExtension(mode, savedQuantity) {
     await context.addInitScript(({ catalogUrl }) => {
       if (location.href !== catalogUrl) return;
       localStorage.setItem('roxy_customers', JSON.stringify({
-        currentId: 'fixture', customers: [{ id: 'fixture', no: '100139', name: 'Mock quote customer' }]
+        currentId: 'fixture', customers: [{ id: 'fixture', no: '100139', name: 'Mock quote customer', shipTo: 'S01' }]
       }));
       localStorage.setItem('roxy_quantities', JSON.stringify({ '101103A': 2 }));
       localStorage.setItem('roxy_units', JSON.stringify({ '101103A': 'PK' }));
@@ -224,6 +228,8 @@ async function packagedExtension(mode, savedQuantity) {
     assert.equal(report.linesFrameCount, 1);
     assert.equal(report.frames.find(frame => frame.frameId === 0).quote, false);
     assert.equal(report.frames.find(frame => frame.frameId !== 0).quote, true);
+    assert.equal(report.frames.find(frame => frame.frameId !== 0).shipToMatch, true);
+    assert.doesNotMatch(status, /S01|S02/);
     assert.doesNotMatch(status, /100139|101103A|https:\/\/|Q00000109/);
     assert.deepEqual(await quoteFrame.evaluate(() => window.readFixture().interactions), []);
     await popup.locator('#confirm').evaluate(box => box.click());
@@ -251,6 +257,7 @@ async function packagedExtension(mode, savedQuantity) {
     const scenarios = [
       ['success', true, undefined, 2],
       ['type', true, undefined, 1],
+      ['wrong ship-to', false, 'ship_to_mismatch', 0],
       ['tab required', true, undefined, 1],
       ['missing', false, 'lookup_no_match', 0],
       ['duplicate', false, 'lookup_duplicate', 0],
@@ -286,13 +293,15 @@ async function packagedExtension(mode, savedQuantity) {
               grid.replaceWith(grid.cloneNode(true));
             }
           }, () => mode === 'interrupt' && window.readFixture().interactions.includes('item:101001A'),
-          { waitMs: 500, stableMs: 45, pollMs: 10 });
+          { waitMs: 500, stableMs: 45, pollMs: 10 }, undefined, mode === 'wrong ship-to' ? 'S02' : 'S01');
           const after = window.readFixture();
           const repeat = mode === 'success' ? await window.roxyQuoteFill.fill(lines, '100139',
             async () => { throw new Error('repeat must not mutate'); }, () => {}, () => false) : null;
           return { found, run, seen, after, repeat };
         }, { lines, mode });
         assert.equal(result.found.ready, true, mode);
+        assert.deepEqual(result.found.shipping, { mode: 'alternate', code: 'S01' }, mode);
+        if (mode === 'wrong ship-to') assert.deepEqual(result.after.interactions, []);
         assert.equal(result.run.ok, ok, JSON.stringify({ mode, result }));
         assert.equal(result.run.code, code, mode);
         assert.equal(result.run.completed, completed, mode);
