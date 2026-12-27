@@ -253,7 +253,7 @@ async function prepare(message) {
   if (target.kind === 'order' && !/^S\d{5,15}$/.test(target.number)) throw Error('请输入 BC 当前新空白 Sales Order 的准确编号。');
   const { cart } = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('购物车预览已变化。请重新读取并确认。');
-  const products = normalize(cart, message.first === true);
+  const products = normalize(cart, false);
   const crv = await verifiedCrvPlan(products,message);
   const lines = target.kind==='order'?roxyCrv.orderLines(products,crv.plan):products;
   const header=roxyOrderRules.resolve(cart,message,target.kind);
@@ -348,7 +348,7 @@ async function prepareCreation(message, selectedTab, activateTarget) {
   if (message.confirmed !== true) throw Error('请先确认新建订单和送货地址。');
   const {cart} = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('请重新读取购物车。');
-  const crv=await verifiedCrvPlan(normalize(cart,message.first === true),message);
+  const crv=await verifiedCrvPlan(normalize(cart,false),message);
   const header=roxyOrderRules.resolve(cart,message,'create');
   const {shipToCode,externalDocumentNo}=header;
   if ((await chrome.storage.local.get('pendingCreation')).pendingCreation) throw Error('上一次创建结果待核对，禁止再次新建。');
@@ -364,7 +364,7 @@ async function prepareCreation(message, selectedTab, activateTarget) {
   if(!prior&&repeatReceiptId)throw Error('先前购物车记录已改变，请重新确认。');
   if(activateTarget)await activateTarget();
   const run = {id:crypto.randomUUID(),receiptKey:identity.key,receiptKind:identity.kind,receiptId:crypto.randomUUID(),repeatReceiptId,tabId:tab.id,windowId:tab.windowId,origin:u.origin,path:u.pathname,
-    company:u.searchParams.get('company'),tenant:u.searchParams.get('tenant')||'',customer:cart.customerNumber,shipToCode,externalDocumentNo,customerKind:header.kind,poNumber:message.poNumber||'',storeNumber:message.storeNumber||'',crvRevision:crv.revision,captureId:cart.captureId,first:message.first === true,waiting:true};
+    company:u.searchParams.get('company'),tenant:u.searchParams.get('tenant')||'',customer:cart.customerNumber,shipToCode,externalDocumentNo,customerKind:header.kind,poNumber:message.poNumber||'',storeNumber:message.storeNumber||'',crvRevision:crv.revision,captureId:cart.captureId,first:false,waiting:true};
   creation=run;
   try { await creationReport(run,{state:'running',stage:'等待 BC 回到前台',customer:run.customer}); }
   catch(e){ creation=undefined; throw e; }
@@ -494,7 +494,7 @@ async function launchCreation(run) {
     await ordered(async()=>{
       if(creation!==run || run.cancelled)throw Error(run.reason||'任务已停止。');
       creation=undefined;
-      const next=await prepare({confirmed:true,kind:'order',orderNumber:number,first:run.first,captureId:run.captureId,crvRevision:run.crvRevision,customerKind:run.customerKind,shipToSelection:run.shipToCode,poNumber:run.poNumber,storeNumber:run.storeNumber});
+      const next=await prepare({confirmed:true,kind:'order',orderNumber:number,first:false,captureId:run.captureId,crvRevision:run.crvRevision,customerKind:run.customerKind,shipToSelection:run.shipToCode,poNumber:run.poNumber,storeNumber:run.storeNumber});
       launch(next.run).catch(console.error);
     });
   } catch(e) {
