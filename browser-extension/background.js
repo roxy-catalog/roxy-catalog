@@ -329,6 +329,10 @@ async function prepare(message) {
 
 async function finish(run, result) {
   if (active !== run) return;
+  // Full-cart mode cannot report success unless every expected row was verified.
+  if(result.ok&&result.completed!==run.lines.length){
+    result={...result,ok:false,code:'incomplete_result',error:'未核对全部商品及 CRV 行；已停止，请核对 BC，不要重复新建。'};
+  }
   try {
     if(run.receiptKey&&run.receiptId){
       const old=(await receiptTable())[run.receiptKey];
@@ -560,7 +564,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       const found=frames.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order');
       if(found.length!==1)throw Error('无法唯一识别 Sales Order 和 Lines。');
       const state=found[0].result;
-      if(!/^S\\d{5,15}$/.test(message.orderNumber||'')||state.documentNumber!==message.orderNumber)
+      if(!/^S\d{5,15}$/.test(message.orderNumber||'')||state.documentNumber!==message.orderNumber)
         throw Error('BC 当前订单编号与插件输入的订单编号不一致，停止核对。');
       if(state.orderStatus!=='open'||state.customerNumber!==cart.customerNumber)throw Error('订单不是 Open 或客户编号不匹配。');
       if(!Array.isArray(state.savedLines)||state.savedLines.length>=100)throw Error('商品行可能被截断，停止核对。');

@@ -50,8 +50,6 @@
   <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行，我已核对单头字段及 CRV 预览<span id="crvConfirm">（已配置 CRV 自动录入；未分类商品仍需核对）</span>。自动新建模式会创建订单并选择上述送货地址；BC 可能自动保存。</label>
   <button id="start" disabled>开始自动填写</button>
   <button id="stop" hidden>停止填写</button>
-  <button id="reconcile" type="button">只读核对当前订单的商品差异</button>
-  <p id="reconcileOutput" role="status" style="white-space:pre-wrap"></p>
   <p id="createOutput" role="status" style="white-space:pre-wrap"></p>
   <button id="unlock" hidden>核对后解除新建锁</button>
   <p id="runOutput" role="status"></p>
@@ -61,6 +59,8 @@
 
   <details>
     <summary>开发者诊断与手动导出</summary>
+    <button id="reconcile" type="button">只读核对当前订单的商品差异</button>
+    <p id="reconcileOutput" role="status" style="white-space:pre-wrap"></p>
     <button id="copy">复制原六列商品文本</button>
     <button id="inspect">检查 BC 页面</button>
     <button id="diagnostic">复制匿名页面诊断</button>

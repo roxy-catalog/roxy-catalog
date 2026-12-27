@@ -11,7 +11,7 @@ const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' 
 const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
 const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
 
-function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules, customerLabel, savedExternalDocumentNo, customerBaseName, savedCustomerName, initialLocal, oneClick=false, otherBcUrl, reloadScenario } = {}) {
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules, customerLabel, savedExternalDocumentNo, customerBaseName, savedCustomerName, initialLocal, oneClick=false, otherBcUrl, reloadScenario, savedReadStates=[] } = {}) {
   const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
   const catalog={id:7,windowId:3,active:oneClick,url:'https://raw.githack.com/roxy-catalog/roxy-catalog/fixture/index.html'};
   if(oneClick)tab.active=false;
@@ -85,7 +85,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
           return Promise.resolve({ok:true,value:message.value});
         }
         if (message.type === 'ROXY_FILL_CANCEL') return Promise.resolve({ ok: true });
-        if (message.type === 'ROXY_FILL_READ_SAVED') return Promise.resolve({ state: 'verified' });
+        if (message.type === 'ROXY_FILL_READ_SAVED') return Promise.resolve({ state: savedReadStates.shift()||'verified' });
         started();
         return new Promise(resolve => { complete = resolve; });
       }
@@ -140,7 +140,7 @@ test('only the pinned document can write, and a tab switch cancels it', async ()
   await system.dispatched;
   const [{ message, target }] = system.messages;
   assert.equal(target.documentId, 'quote-frame');
-  assert.equal(message.lines.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(message.lines.map(l=>l.sku))),['101001A','105059A'],'legacy first=true must not truncate the cart');
   assert.equal(await system.send(gate(message.runId), sender('replacement-frame')), undefined);
   assert.equal((await system.send(gate(message.runId), sender('quote-frame'))).ok, true);
   assert.deepEqual(system.local.attemptedSkus, ['101001A']);
@@ -171,7 +171,7 @@ test('popup focus does not trigger a write before the same quote returns to the 
   system.focus(3);
   await system.dispatched;
   assert.equal(system.messages[0].message.type, 'ROXY_FILL_RUN');
-  system.finish({ ok: true, completed: 1 });
+  system.finish({ ok: true, completed: 2 });
   await system.send({ type: 'ROXY_FILL_STATUS' });
   assert.equal(system.session.fillReport.state, 'done');
 });
@@ -211,7 +211,7 @@ test('reopens only a touched line in an inactive, independently pinned read-only
   assert.equal(readerMessages[0].target.documentId, 'saved-frame');
   assert.equal(readerMessages[0].message.line.quantity, 2);
   assert.equal(readerMessages[0].message.customer, '100139');
-  system.finish({ ok: true, completed: 1 });
+  system.finish({ ok: true, completed: 2 });
   await system.send({ type: 'ROXY_FILL_STATUS' });
 });
 
@@ -226,7 +226,7 @@ test('explicit Ship-to must be an exact alternate shipping code before any write
   assert.equal((await ok.send(start)).ok,true);
   await ok.dispatched;
   assert.equal(ok.messages[0].message.shipToCode,'S01');
-  ok.finish({ok:true,completed:1});
+  ok.finish({ok:true,completed:2});
 });
 
 
@@ -250,7 +250,7 @@ test('Sales Order mode rejects all but the explicitly numbered Open empty order'
   assert.equal(s.local.attemptedSkus,undefined);
   assert.equal(s.local.attemptedOrderSkus.length,1);
   assert.ok(s.local.attemptedOrderSkus[0].endsWith('S12345678"]:101001A'));
-  s.finish({ok:true,completed:1});
+  s.finish({ok:true,completed:2});
 });
 
 const createStart={...start,type:'ROXY_CREATE_START'};
@@ -276,7 +276,7 @@ test('automatic creation clicks once, selects exact cart customer, then hands of
   assert.equal(s.local.pendingCreation,null);
   assert.equal(s.local.lastCreatedCaptureId,'cart-1');
   assert.equal(s.session.creationReport.number,'S12345678');
-  s.finish({ok:true,completed:1});
+  s.finish({ok:true,completed:2});
 });
 test('uncertain response retains durable lock and cannot replay New',async()=>{
   const s=harness({activeUrl:listUrl,createScenario:'uncertain'});
@@ -300,7 +300,7 @@ test('explicit Ship-to is selected, independently saved and handed to fill',asyn
   assert.equal(s.messages[3].message.shipToCode,'A01');
   assert.equal(s.reloads,1);assert.equal(s.opened.length,0);assert.equal(s.local.pendingCreation,null);
   assert.equal(s.messages[3].target.documentId,'quote-frame-reloaded');
-  s.finish({ok:true,completed:1});
+  s.finish({ok:true,completed:2});
 });
 test('missing Ship-to or wrong saved address stops before fill and retains order ID',async()=>{
   for(const scenario of [{createScenario:'ship-fail'},{savedShipping:{mode:'alternate',code:'A02'}},{reloadScenario:'stale-document'},{reloadScenario:'wrong-order'},{reloadScenario:'wrong-company'}]){
@@ -314,17 +314,17 @@ test('missing Ship-to or wrong saved address stops before fill and retains order
   }
 });
 
-test('CRV rule version pinning, first-row scope, and manual-only line plan',async()=>{
+test('CRV rule version pinning, full-cart scope, and Quote manual-only CRV plan',async()=>{
   const s=harness({crvRules:'101001A 2018'});
   assert.equal((await s.send(start)).ok,false,'unconfirmed rule version must be blocked');
   assert.equal(s.messages.length,0);
   assert.equal((await s.send({...start,crvRevision:'101001A 2018'})).ok,true);
   await s.dispatched;
-  assert.equal(s.messages[0].message.lines.length,1,'only product row is written automatically');
+  assert.deepEqual(JSON.parse(JSON.stringify(s.messages[0].message.lines.map(l=>l.sku))),['101001A','105059A'],'both goods, no G/L lines on Quote');
   assert.equal(s.session.fillReport.crvPlan.lines[0].account,'2018');
   assert.equal(s.session.fillReport.crvPlan.lines[0].quantity,2);
-  assert.equal(s.session.fillReport.crvPlan.missing.length,0);
-  s.finish({ok:true,completed:1});
+  assert.deepEqual(s.session.fillReport.crvPlan.missing,['105059A']);
+  s.finish({ok:true,completed:2});
 });
 test('mapped non-CS CRV aborts before creating new Production order',async()=>{
   const s=harness({activeUrl:listUrl,crvRules:'105059A 2018'});
@@ -357,7 +357,7 @@ test('TAWA PO plus store is written only on new card, verified separately before
   await s.dispatched;
   assert.deepEqual(s.messages.map(m=>m.message.type),['ROXY_CREATE_CLICK','ROXY_CREATE_CUSTOMER','ROXY_CREATE_SHIP_TO','ROXY_CREATE_RANCH_NAME','ROXY_CREATE_EXTERNAL_DOC','ROXY_FILL_RUN']);
   assert.equal(s.messages[3].message.value,'TAWA SUPERMARKET, INC.1012');assert.equal(s.messages[4].message.value,'TESTPO #1012');assert.equal(s.messages[5].message.externalDocumentNo,'TESTPO #1012');
-  assert.equal(s.reloads,1);assert.equal(s.opened.length,0);s.finish({ok:true,completed:1});
+  assert.equal(s.reloads,1);assert.equal(s.opened.length,0);s.finish({ok:true,completed:2});
 });
 test('incorrect store suffix or saved External Document No. blocks product writes',async()=>{
   const config={activeUrl:listUrl,customerLabel:'TAWA SUPERMARKET, INC.1012',customerBaseName:'TAWA SUPERMARKET, INC.',docDetails:{...createdDetails,customerNumber:'100139',customerName:'TAWA SUPERMARKET, INC.1012',externalDocumentNo:'TESTPO #1012'},shipping:{mode:'alternate',code:'1012'}};
@@ -428,6 +428,7 @@ test('no-PO identical complete cart requires separate explicit confirmation; par
     await s.dispatched;
     s.finish({ok:true,completed:full?2:1});
     await until(()=>receipt(s).state===(full?'filled':'review'));
+    assert.equal(s.session.fillReport.state,full?'done':'failed');
     const r=harness({...cfg,initialLocal:s.local});
     r.session.cart.captureId='cart-2';r.session.cart.lines.reverse();
     const request={...createStart,first:false,captureId:'cart-2'};
@@ -543,4 +544,33 @@ test('slow foreground reload of the saved 2675 order still hands off without cre
   assert.equal(s.messages.find(m=>m.message.type==='ROXY_FILL_RUN').message.shipToCode,'2675');
   assert.equal(s.messages.find(m=>m.message.type==='ROXY_FILL_RUN').target.documentId,'quote-frame-reloaded');
   s.finish({ok:true,completed:2});await until(()=>receipt(s).state==='filled');
+});
+
+// The old first-row toggle was deliberately removed. A stale old caller must
+// still verify the full cart, and a partial success response must never show done.
+test('legacy first flag cannot hide incomplete results or shrink the full cart',async()=>{
+  const s=harness();assert.equal((await s.send({...start,first:true})).ok,true);
+  await s.dispatched;assert.equal(s.messages[0].message.lines.length,2);
+  s.finish({ok:true,completed:1});await until(()=>s.session.fillReport.state==='failed');
+  assert.equal(s.session.fillReport.code,'incomplete_result');assert.equal(s.session.fillReport.completed,1);
+});
+test('saved-row readback retries transient unavailable or invisible results without writing again',async()=>{
+  const s=harness({activeUrl:url+'&company=Demo%20Company&bookmark=stored',savedReadStates:['unavailable','not_visible','verified']});
+  assert.equal((await s.send(start)).ok,true);await s.dispatched;
+  const {runId}=s.messages[0].message;assert.equal((await s.send(gate(runId),sender('quote-frame'))).ok,true);
+  assert.equal((await s.send({type:'ROXY_FILL_VERIFY_SAVED',runId,sku:'101001A'},sender('quote-frame'))).state,'verified');
+  assert.equal(s.opened.length,1);assert.equal(s.messages.filter(m=>m.message.type==='ROXY_FILL_RUN').length,1);
+  assert.equal(s.messages.filter(m=>m.message.type==='ROXY_FILL_READ_SAVED').length,3);
+  assert.deepEqual(s.closed,[9]);s.finish({ok:false,completed:1});
+});
+test('order reconciliation reports visible matches, missing and conflicts without any write',async()=>{
+  const config={activeUrl:listUrl.replace('page=9305','page=42'),docDetails:{...createdDetails,emptyOrder:false,savedLines:[{sku:'101001A',type:'ITEM',quantity:2,unit:'CS'},{sku:'105059A',type:'ITEM',quantity:2,unit:'PK'},{sku:'2018',type:'G/L ACCOUNT',quantity:2,unit:'CS'}]}};
+  const s=harness(config);const request={type:'ROXY_ORDER_RECONCILE',orderNumber:'S12345678'};
+  const ok=await s.send(request);assert.equal(ok.ok,true,JSON.stringify(ok));assert.equal(ok.readOnly,true);assert.equal(ok.partial,true);
+  assert.deepEqual(JSON.parse(JSON.stringify(ok.matched)),['101001A']);assert.ok(ok.conflicts.includes('105059A'));
+  assert.ok(ok.conflicts.some(x=>x.includes('2018')));assert.equal(s.messages.length,0);
+  assert.equal((await s.send({...request,orderNumber:'S99999999'})).ok,false);
+  assert.equal(await s.send(request,{id:'extension',url:'https://example.com'}),undefined);assert.equal(s.messages.length,0);
+  const hidden=harness({...config,docDetails:{...config.docDetails,savedLines:[config.docDetails.savedLines[0]]}});
+  const r=await hidden.send(request);assert.equal(r.partial,true);assert.deepEqual(JSON.parse(JSON.stringify(r.missing)),['105059A']);assert.equal(hidden.messages.length,0);
 });

@@ -281,7 +281,9 @@ async function packagedReview(){
     await review.getByText('101001A × 2 CS').waitFor();
     await review.getByText('105059A × 1 CS').waitFor();
     assert.equal(await review.locator('#kind').inputValue(),'create');
-    assert.equal(await review.locator('#first').isChecked(),false);
+    assert.equal(await review.locator('#first').count(),0,'removed first-row toggle must not return');
+    assert.equal(await review.locator('#preview li').count(),2,'full cart must be visible');
+    assert.equal(await review.locator('#reconcile').isVisible(),false,'read-only developer diagnostics stay out of one-click review');
     assert.equal(await review.locator('#start').isDisabled(),true);
     assert.match(await review.locator('#reviewTarget').innerText(),/Demo Company/);
     assert.equal(await review.locator('#shipToSelection').inputValue(),'19630');
