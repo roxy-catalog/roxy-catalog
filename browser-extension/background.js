@@ -2,6 +2,7 @@
 
 const quote = 'Q00000109';
 let active;
+let creation;
 const serial = { next: Promise.resolve() };
 function ordered(work) {
   const result = serial.next.then(work);
@@ -118,7 +119,7 @@ async function launch(run) {
 }
 
 async function prepare(message) {
-  if (active) throw Error('已有任务在执行。');
+  if (active || creation) throw Error('已有任务在执行。');
   if (message.confirmed !== true) throw Error('请先确认生产单据测试。');
   const target = message.kind === 'order' ? {kind:'order',number:String(message.orderNumber||'').trim().toUpperCase()} : {kind:'quote',number:quote};
   if (target.kind === 'order' && !/^S\d{5,15}$/.test(target.number)) throw Error('请输入 BC 当前新空白 Sales Order 的准确编号。');
@@ -175,6 +176,104 @@ async function finish(run, result) {
   }
 }
 
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function creationGate(run, page) {
+  const tab = await chrome.tabs.get(run.tabId);
+  const u = new URL(tab.url);
+  if (creation !== run || run.cancelled || !tab.active || u.origin !== run.origin ||
+      u.pathname !== run.path || u.searchParams.get('company') !== run.company ||
+      !['9305','42'].includes(u.searchParams.get('page')) ||
+      (page && u.searchParams.get('page') !== page)) throw Error(run.reason || '订单页面身份已改变。');
+  return (await chrome.windows.get(run.windowId)).focused;
+}
+async function creationReport(run, patch) {
+  run.report = {...run.report,...patch};
+  await chrome.storage.session.set({ creationReport: run.report });
+}
+async function prepareCreation(message) {
+  if (active || creation) throw Error('已有任务在执行。');
+  if (message.confirmed !== true) throw Error('请先确认新建订单和默认送货地址。');
+  const {cart} = await chrome.storage.session.get('cart');
+  if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('请重新读取购物车。');
+  normalize(cart,message.first === true);
+  if (String(cart.shipToCode || '').trim()) throw Error('指定了 Ship-to Code；请先在 BC 手动创建并选择地址，再使用新空白订单模式。');
+  if ((await chrome.storage.local.get('pendingCreation')).pendingCreation) throw Error('上一次创建结果待核对，禁止再次新建。');
+  if ((await chrome.storage.local.get('lastCreatedCaptureId')).lastCreatedCaptureId === cart.captureId) throw Error('此购物车已创建订单，禁止重复创建。');
+  const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+  const u = new URL(tab?.url || 'about:blank');
+  if (!tab?.active || u.origin !== 'https://businesscentral.dynamics.com' || !/\/Production\/?$/i.test(u.pathname) ||
+      u.searchParams.get('page') !== '9305' || !u.searchParams.get('company')) throw Error('请打开 Production 的 Sales Orders 列表。');
+  const run = {id:crypto.randomUUID(),tabId:tab.id,windowId:tab.windowId,origin:u.origin,path:u.pathname,
+    company:u.searchParams.get('company'),customer:cart.customerNumber,captureId:cart.captureId,first:message.first === true,waiting:true};
+  creation=run;
+  try { await creationReport(run,{state:'running',stage:'等待 BC 回到前台',customer:run.customer}); }
+  catch(e){ creation=undefined; throw e; }
+  return run;
+}
+async function creationFrames(run) {
+  return chrome.scripting.executeScript({target:{tabId:run.tabId,allFrames:true}, files:['create.js']});
+}
+async function launchCreation(run) {
+  let number;
+  try {
+    for(let i=0; i<25 && !await creationGate(run,'9305'); i++) await pause(100);
+    if(!await creationGate(run,'9305')) throw Error('BC 未回到前台。');
+    run.waiting=false;
+    const list=(await creationFrames(run)).filter(f=>f.documentId && f.result?.listReady);
+    if(list.length!==1) throw Error('没有唯一的 Sales Orders 新建按钮。');
+    run.documentId=list[0].documentId;
+    if(!await creationGate(run,'9305')) throw Error('BC 未在前台。');
+    // Persist BEFORE the first mutation. A lost response or worker restart cannot replay New.
+    await chrome.storage.local.set({pendingCreation:{id:run.id,customer:run.customer,company:run.company,captureId:run.captureId}});
+    await creationReport(run,{stage:'新建订单（仅一次）'});
+    if(!await creationGate(run,'9305')) throw Error('BC 未在前台。');
+    const clicked=await chrome.tabs.sendMessage(run.tabId,{type:'ROXY_CREATE_CLICK',runId:run.id},{documentId:run.documentId});
+    if(!clicked?.ok) throw Error(clicked?.error || '新建结果不明确。');
+    let blank;
+    for(let i=0;i<60;i++){
+      if(!await creationGate(run)) throw Error('BC 未在前台。');
+      const tab=await chrome.tabs.get(run.tabId), u=new URL(tab.url);
+      // Some BC navigation updates the card before or after updating the outer URL.
+      if(u.searchParams.get('page')==='42'){
+        const frames=await creationFrames(run).catch(()=>[]);
+        const matches=frames.filter(f=>f.documentId&&f.result?.blankReady);
+        if(matches.length>1||frames.some(f=>f.result?.number||f.result?.customerPresent))throw Error('新卡片不唯一或已包含客户/单号。');
+        if(matches.length===1){blank=matches[0];break;}
+      }
+      await pause(250);
+    }
+    if(!blank)throw Error('未找到新建空白订单，请在 BC 核对。');
+    run.documentId=blank.documentId;
+    await creationReport(run,{stage:'精确选择客户'});
+    if(!await creationGate(run,'42'))throw Error('BC 未在前台。');
+    const result=await chrome.tabs.sendMessage(run.tabId,{type:'ROXY_CREATE_CUSTOMER',runId:run.id,customer:run.customer},{documentId:run.documentId});
+    if(!result?.ok || !/^S\d{5,15}$/.test(result.number||''))throw Error(result?.error || '客户选择结果不明确。');
+    number=result.number;
+    if(!await creationGate(run,'42'))throw Error('BC 未在前台。');
+    // Ensure the bookmark exists and a separate lines probe recognizes the exact new card.
+    const tab=await chrome.tabs.get(run.tabId);
+    if(!new URL(tab.url).searchParams.get('bookmark'))throw Error('新订单编号已识别，但尚无保存书签。');
+    const checks=await chrome.scripting.executeScript({target:{tabId:run.tabId,allFrames:true},files:['fill.js']});
+    const exact=checks.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order'&&f.result.documentNumber===number&&f.result.orderStatus==='open'&&f.result.emptyOrder===true&&f.result.customerReadable&&f.result.shipping?.mode==='default');
+    if(exact.length!==1)throw Error('新订单未通过空白行及默认送货地址检查。');
+    await chrome.storage.local.set({pendingCreation:null,lastCreatedCaptureId:run.captureId});
+    await creationReport(run,{state:'created',number,stage:'订单已创建；转入商品填写'});
+    await ordered(async()=>{
+      if(creation!==run || run.cancelled)throw Error(run.reason||'任务已停止。');
+      creation=undefined;
+      const next=await prepare({confirmed:true,kind:'order',orderNumber:number,first:run.first,captureId:run.captureId});
+      launch(next.run).catch(console.error);
+    });
+  } catch(e) {
+    await creationReport(run,{state:'failed',number,error:e.message,stage:'已停止；请核对 BC，不要重复新建'}).catch(()=>{});
+  } finally {if(creation===run)creation=undefined;}
+}
+function cancelCreation(reason){
+  if(!creation)return;
+  creation.cancelled=true;creation.reason=reason;
+}
+
 function cancel(reason) {
   if (!active || active.cancelled) return;
   active.cancelled = true;
@@ -183,14 +282,17 @@ function cancel(reason) {
 }
 
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  if (creation && windowId === creation.windowId && tabId !== creation.tabId) cancelCreation('已切换标签页。');
   if (active && windowId === active.windowId && tabId !== active.tabId) cancel('已切换标签页。');
 });
 chrome.windows.onFocusChanged.addListener(windowId => {
+  if (creation && windowId !== creation.windowId && !(creation.waiting && windowId === chrome.windows.WINDOW_ID_NONE)) cancelCreation('BC 窗口离开前台。');
   if (!active || windowId === active.windowId) return;
   if (active.waitingForFocus && windowId === chrome.windows.WINDOW_ID_NONE) return;
   cancel('BC 窗口离开前台。');
 });
 chrome.tabs.onRemoved.addListener(tabId => {
+  if (creation?.tabId === tabId) cancelCreation('BC 标签页已关闭。');
   if (active?.tabId === tabId) cancel('BC 标签页已关闭。');
 });
 chrome.tabs.onUpdated.addListener((tabId, change) => {
@@ -201,6 +303,22 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const type = message?.type;
+  if(extensionPopup(sender)&&type==='ROXY_CREATE_START'){
+    ordered(()=>prepareCreation(message)).then(run=>{respond({ok:true,needsFocus:true});launchCreation(run).catch(console.error);},e=>respond({ok:false,error:e.message}));
+    return true;
+  }
+  if(extensionPopup(sender)&&type==='ROXY_CREATE_UNLOCK'){
+    ordered(async()=>{
+      if(active||creation||message.confirmed!==true)throw Error('请先停止任务并人工核对 BC。');
+      const {pendingCreation}=await chrome.storage.local.get('pendingCreation');
+      if(pendingCreation)await chrome.storage.local.set({pendingCreation:null,lastCreatedCaptureId:pendingCreation.captureId});
+      return {ok:true};
+    }).then(respond,e=>respond({ok:false,error:e.message}));
+    return true;
+  }
+  if(type==='ROXY_CREATE_GATE'&&creation&&sender.tab?.id===creation.tabId&&sender.documentId===creation.documentId&&message.runId===creation.id){
+    creationGate(creation,message.page).then(ok=>respond({ok}),()=>respond({ok:false}));return true;
+  }
   if (extensionPopup(sender) && type === 'ROXY_FILL_START') {
     ordered(() => prepare(message)).then(({ run, needsFocus }) => {
       respond({ ok: true, needsFocus });
@@ -210,6 +328,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   if (extensionPopup(sender) && type === 'ROXY_FILL_STATUS') {
     ordered(async () => {
+      const {creationReport:report}=await chrome.storage.session.get('creationReport');
+      if(!creation&&report?.state==='running')await chrome.storage.session.set({creationReport:{...report,state:'failed',error:'扩展进程已中断；请核对是否已有订单。'}});
       const { fillReport } = await chrome.storage.session.get('fillReport');
       if (!active && fillReport?.state === 'running') {
         await chrome.storage.session.set({ fillReport: {
@@ -220,6 +340,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
   if (extensionPopup(sender) && type === 'ROXY_FILL_STOP') {
+    cancelCreation('用户停止。');
     cancel('用户停止。');
     respond({ ok: true });
     return;

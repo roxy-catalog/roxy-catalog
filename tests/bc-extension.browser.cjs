@@ -359,6 +359,46 @@ async function packagedExtension(mode, savedQuantity) {
         console.log('PASS order '+mode);
       } finally {await page.close();}
     }
+
+    // Read-only inspection, one New click and unique customer lookup on a simulated card.
+    {
+      const page=await browser.newPage();
+      try {
+        await page.route('**/*', route=>route.fulfill({contentType:'text/html; charset=utf-8',body:`<form aria-label="Sales Orders"><button type="button" role="menuitem" id="new">新建</button></form>
+          <script>
+          window.actions=[];
+          document.getElementById('new').onclick=()=>{
+            actions.push('new');
+            document.body.innerHTML='<form aria-label="新建 - Sales Order"><h1>Sales Order</h1><h2 id="number"></h2><label id="clbl">Customer No.</label><input id="cee" aria-owns="lookup"><label id="nlbl">Customer Name</label><input id="nee"><span id="slbl">Status</span><span id="see">Open</span><span id="tlbl">Total Item Lines Entered</span><span id="tee">0</span><label id="shlbl">Ship-to</label><select id="shee"><option>Default (Sell-to Address)</option></select><div id="lookup" hidden><table><thead><tr><th>No.</th><th>Name</th></tr></thead></table><table><tbody><tr><td><button type="button" id="exact">100139</button></td><td>Test Customer</td></tr><tr><td>1001390</td><td>Other</td></tr></tbody></table></div></form>';
+            const c=document.getElementById('cee');
+            c.oninput=()=>{document.getElementById('lookup').hidden=false;actions.push('lookup:'+c.value);};
+            document.getElementById('exact').onclick=()=>{actions.push('selected');document.getElementById('number').textContent='S12345678 ∙ Test Customer';document.getElementById('nee').value='Test Customer';document.getElementById('lookup').hidden=true;};
+          };
+          </script>`}));
+        await page.goto(shellUrl);
+        await page.evaluate(()=>{window.chrome={runtime:{id:'test-extension',sendMessage:async()=>({ok:true}),onMessage:{addListener:f=>window.createListener=f}}}});
+        await page.addScriptTag({path:require('node:path').join(__dirname,'../browser-extension/create.js')});
+        const result=await page.evaluate(async()=>{
+          const send=m=>new Promise(resolve=>window.createListener(m,{id:'test-extension'},resolve));
+          const initial=window.roxyCreateDraft.inspect();
+          const before=[...window.actions];
+          const clicked=await send({type:'ROXY_CREATE_CLICK',runId:'test'});
+          const blank=window.roxyCreateDraft.inspect();
+          const repeat=await send({type:'ROXY_CREATE_CLICK',runId:'test'});
+          const chosen=await send({type:'ROXY_CREATE_CUSTOMER',runId:'test',customer:'100139'});
+          return {initial,before,clicked,blank,repeat,chosen,actions:window.actions};
+        });
+        assert.equal(result.initial.listReady,true);
+        assert.deepEqual(result.before,[]);
+        assert.equal(result.clicked.ok,true);
+        assert.equal(result.blank.blankReady,true);
+        assert.equal(result.repeat.ok,false);
+        assert.deepEqual(result.chosen,{ok:true,number:'S12345678'});
+        assert.deepEqual(result.actions,['new','lookup:100139','selected']);
+        console.log('PASS automatic creation DOM');
+      }finally{await page.close();}
+    }
+
   } finally { await browser.close(); }
   await packagedExtension('success', true);
   await packagedExtension('stale display', true);

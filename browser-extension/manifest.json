@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Roxy \u2192 BC Assistant (Test)",
-  "version": "0.2.6",
-  "description": "User-initiated Roxy cart transfer to Business Central Sales Quotes; no API credentials.",
+  "version": "0.2.7",
+  "description": "User-initiated Roxy cart transfer to Business Central Sales Quotes and Orders; no API credentials.",
   "permissions": [
     "tabs",
     "storage",

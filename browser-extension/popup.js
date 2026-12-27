@@ -36,6 +36,7 @@ const summary = document.getElementById('cartSummary');
 const runOutput = document.getElementById('runOutput');
 const kind = document.getElementById('kind'), orderNumber = document.getElementById('orderNumber');
 const orderLabel = document.getElementById('orderLabel'), documentTarget = document.getElementById('documentTarget');
+const createOutput=document.getElementById('createOutput'), unlock=document.getElementById('unlock');
 let pending = false;
 let captureId;
 
@@ -45,8 +46,11 @@ const stages = {
 };
 
 async function render() {
-  const { cart, fillReport } = await chrome.storage.session.get(['cart', 'fillReport']);
-  const running = fillReport?.state === 'running';
+  const { cart, fillReport, creationReport } = await chrome.storage.session.get(['cart', 'fillReport','creationReport']);
+  const {pendingCreation}=await chrome.storage.local.get('pendingCreation');
+  const running = fillReport?.state === 'running' || creationReport?.state === 'running';
+  createOutput.textContent = creationReport ? ['新建订单 · '+(creationReport.number || creationReport.customer),creationReport.stage,creationReport.error].filter(Boolean).join('\n') : '';
+  unlock.hidden = !pendingCreation || running;
   if (captureId !== cart?.captureId) confirmWrite.checked = false;
   captureId = cart?.captureId;
   summary.textContent = cart?.ok ? '客户 ' + cart.customerNumber + ' · ' + cart.lines.length + ' 行 · Ship-to: ' + (cart.shipToCode || '未指定（人工核对）') : '尚未读取购物车';
@@ -56,11 +60,12 @@ async function render() {
     row.textContent = line.sku + ' × ' + line.quantity + ' ' + line.unit;
     preview.append(row);
   }
-  const order = kind.value === 'order';
+  const order = kind.value === 'order', create=kind.value==='create';
   orderLabel.hidden = !order;
-  documentTarget.textContent = order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
+  documentTarget.textContent = create ? '新 Sales Order（默认送货地址）' : order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
   kind.disabled = orderNumber.disabled = running;
-  start.disabled = pending || running || !captureId || !confirmWrite.checked || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
+  start.textContent=create?'创建订单并填写':'开始自动填写';
+  start.disabled = pending || running || !captureId || !confirmWrite.checked || (create && (pendingCreation || !!cart?.shipToCode?.trim())) || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
   first.disabled = running;
   stop.hidden = !running;
   const report = fillReport;
@@ -79,7 +84,7 @@ start.onclick = async () => {
   if (pending || !confirmWrite.checked) return;
   pending = true;
   try {
-    const response = await chrome.runtime.sendMessage({ type: 'ROXY_FILL_START', confirmed: true, first: first.checked, captureId, kind:kind.value, orderNumber:orderNumber.value });
+    const response = await chrome.runtime.sendMessage({ type: kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START', confirmed: true, first: first.checked, captureId, kind:kind.value, orderNumber:orderNumber.value });
     if (!response?.ok) throw Error(response?.error || '无法启动。');
     confirmWrite.checked = false;
     set('');
@@ -91,9 +96,14 @@ stop.onclick = async () => {
   await chrome.runtime.sendMessage({ type: 'ROXY_FILL_STOP' });
   set('已请求停止，请等候 BC 返回结果。');
 };
+unlock.onclick=async()=>{
+  if(!window.confirm('确认您已经在 BC 核对上一次新建结果。解锁不会删除任何订单，且旧购物车快照仍禁止重建。'))return;
+  const r=await chrome.runtime.sendMessage({type:'ROXY_CREATE_UNLOCK',confirmed:true});
+  set(r?.ok?'已解除待核对锁；如有订单，请使用已有空白订单模式。':r?.error||'无法解锁。');await render();
+};
 first.onchange = kind.onchange = orderNumber.oninput = () => { confirmWrite.checked = false; render(); };
 confirmWrite.onchange = render;
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'session' && (changes.cart || changes.fillReport)) render();
+  if (area === 'session' && (changes.cart || changes.fillReport || changes.creationReport)) render();
 });
 chrome.runtime.sendMessage({ type: 'ROXY_FILL_STATUS' }).catch(() => {}).finally(render);

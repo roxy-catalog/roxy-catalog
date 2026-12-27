@@ -11,14 +11,14 @@ const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' 
 const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
 const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
 
-function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {} } = {}) {
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation } = {}) {
   const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
   const session = { cart: {
     ok: true, captureId: 'cart-1', customerNumber: '100139', shipToCode, lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
       { sku: '105059A', quantity: 3, unit: 'PK' }]
   } };
   if (sessionReport) session.fillReport = sessionReport;
-  const local = {};
+  const local = pendingCreation ? {pendingCreation} : {};
   const messages = [];
   const opened = [];
   const closed = [];
@@ -50,6 +50,15 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
       onRemoved: { addListener() {} }, onUpdated: { addListener() {} },
       sendMessage(id, message, target) {
         messages.push({ id, message, target });
+        if(message.type==='ROXY_CREATE_CLICK'){
+          if(createScenario==='uncertain')return Promise.reject(Error('lost response'));
+          tab.url=tab.url.replace('page=9305','page=42');
+          return Promise.resolve({ok:true});
+        }
+        if(message.type==='ROXY_CREATE_CUSTOMER'){
+          tab.url+='&bookmark=created';
+          return Promise.resolve({ok:true,number:'S12345678'});
+        }
         if (message.type === 'ROXY_FILL_CANCEL') return Promise.resolve({ ok: true });
         if (message.type === 'ROXY_FILL_READ_SAVED') return Promise.resolve({ state: 'verified' });
         started();
@@ -62,6 +71,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
     scripting: {
       async executeScript(options) {
         assert.equal(options.target.allFrames, true);
+        if(options.files[0]==='create.js')return [{documentId:'new-frame',result:tab.url.includes('page=9305')?{listReady:true}:{blankReady:true}}];
         assert.deepEqual([...options.files], ['fill.js']);
         const documents = options.target.tabId === reader?.id ? ['saved-frame'] : candidates;
         return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, shipping, ...docDetails } }));
@@ -212,4 +222,42 @@ test('Sales Order mode rejects all but the explicitly numbered Open empty order'
   assert.equal(s.local.attemptedOrderSkus.length,1);
   assert.ok(s.local.attemptedOrderSkus[0].endsWith('S12345678"]:101001A'));
   s.finish({ok:true,completed:1});
+});
+
+const createStart={...start,type:'ROXY_CREATE_START'};
+const listUrl=url.replace('page=41','page=9305')+'&company=Demo%20Company';
+const createdDetails={documentKind:'order',documentNumber:'S12345678',orderStatus:'open',emptyOrder:true,customerReadable:true};
+test('automatic creation requires list, confirmation, default address and no unresolved creation',async()=>{
+  for(const [config,message] of [
+    [{activeUrl:listUrl},{...createStart,confirmed:false}],
+    [{activeUrl:listUrl,shipToCode:'A01'},createStart],
+    [{activeUrl:listUrl,pendingCreation:{id:'prior'}},createStart],
+    [{activeUrl:url},createStart]
+  ]){
+    const s=harness(config);assert.equal((await s.send(message)).ok,false);assert.equal(s.messages.length,0);
+  }
+});
+test('automatic creation clicks once, selects exact cart customer, then hands off exact empty order',async()=>{
+  const s=harness({activeUrl:listUrl,docDetails:createdDetails,shipping:{mode:'default'}});
+  assert.equal((await s.send(createStart)).ok,true);
+  await s.dispatched;
+  assert.deepEqual(s.messages.map(m=>m.message.type),['ROXY_CREATE_CLICK','ROXY_CREATE_CUSTOMER','ROXY_FILL_RUN']);
+  assert.equal(s.messages[1].message.customer,'100139');
+  assert.equal(s.messages[2].message.target.number,'S12345678');
+  assert.equal(s.local.pendingCreation,null);
+  assert.equal(s.local.lastCreatedCaptureId,'cart-1');
+  assert.equal(s.session.creationReport.number,'S12345678');
+  s.finish({ok:true,completed:1});
+});
+test('uncertain response retains durable lock and cannot replay New',async()=>{
+  const s=harness({activeUrl:listUrl,createScenario:'uncertain'});
+  assert.equal((await s.send(createStart)).ok,true);
+  for(let i=0;i<100&&s.session.creationReport.state==='running';i++)await new Promise(r=>setTimeout(r,2));
+  assert.equal(s.session.creationReport.state,'failed');
+  assert.equal(s.local.pendingCreation.customer,'100139');
+  assert.equal((await s.send(createStart)).ok,false);
+  assert.equal(s.messages.length,1);
+  assert.equal((await s.send({type:'ROXY_CREATE_UNLOCK',confirmed:true})).ok,true);
+  assert.equal(s.local.lastCreatedCaptureId,'cart-1');
+  assert.equal((await s.send(createStart)).ok,false);
 });
