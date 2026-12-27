@@ -32,7 +32,6 @@ document.getElementById('capture').onclick = async () => {
 const start = document.getElementById('start');
 const stop = document.getElementById('stop');
 const confirmWrite = document.getElementById('confirm');
-const first = document.getElementById('first');
 const preview = document.getElementById('preview');
 const summary = document.getElementById('cartSummary');
 const runOutput = document.getElementById('runOutput');
@@ -42,8 +41,8 @@ const createOutput=document.getElementById('createOutput'), unlock=document.getE
 if(reviewMode){
   document.body.style.width='min(620px, calc(100% - 40px))';document.body.style.margin='24px auto';
   document.querySelector('h1').textContent='确认 BC 销售订单';
-  kind.value='create';first.checked=false;document.getElementById('capture').hidden=true;
-  first.closest('label').hidden=true;kind.closest('label').hidden=true;
+  kind.value='create';document.getElementById('capture').hidden=true;
+  kind.closest('label').hidden=true;
   document.getElementById('reviewTarget').hidden=false;
   document.getElementById('preview').style.maxHeight='250px';
   document.getElementById('diagnostic').closest('details').hidden=true;
@@ -71,7 +70,7 @@ async function render() {
   try {
     const revision=roxyCrv.canonical(crvRules);
     if(!crvInitialized||revision!==crvRevision){crvText.value=revision;confirmWrite.checked=false;crvInitialized=true;crvRevision=revision;}
-    crvCurrent=roxyCrv.plan((cart?.lines||[]).slice(0,first.checked?1:50),revision);
+    crvCurrent=roxyCrv.plan((cart?.lines||[]).slice(0,50),revision);
     crvError=crvCurrent.errors.join('；');
   }catch(e){crvError=e.message;crvCurrent=null;}
   const dirty=crvText.value!==crvRevision;
@@ -98,7 +97,7 @@ async function render() {
   captureId = cart?.captureId;
   summary.textContent = cart?.ok ? '客户 ' + cart.customerNumber + (cart.customerLabel?' · '+cart.customerLabel:'') + ' · ' + cart.lines.length + ' 行 · Ship-to: ' + (cart.shipToCode || '未指定（人工核对）') : '尚未读取购物车';
   preview.replaceChildren();
-  for (const line of (cart?.lines || []).slice(0, first.checked ? 1 : 50)) {
+  for (const line of (cart?.lines || []).slice(0, 50)) {
     const row = document.createElement('li');
     row.textContent = line.sku + ' × ' + line.quantity + ' ' + line.unit;
     preview.append(row);
@@ -122,7 +121,6 @@ async function render() {
   kind.disabled = orderNumber.disabled = running;
   start.textContent=create?'创建订单并填写':'开始自动填写';
   start.disabled = !validReview || pending || running || dirty || !!crvError || !!headerError || !captureId || !confirmWrite.checked || (create && pendingCreation) || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
-  first.disabled = running;
   stop.hidden = !running;
   const report = fillReport;
   if (!report) { runOutput.textContent = ''; return; }
@@ -142,7 +140,7 @@ start.onclick = async () => {
   if (pending || !confirmWrite.checked) return;
   pending = true;
   try {
-    const request = { type: reviewMode?'ROXY_REVIEW_START':kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START',reviewId, confirmed: true, first: first.checked, captureId, kind:kind.value, orderNumber:orderNumber.value, crvRevision, customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:'' };
+    const request = { type: reviewMode?'ROXY_REVIEW_START':kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START',reviewId, confirmed: true, captureId, kind:kind.value, orderNumber:orderNumber.value, crvRevision, customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:'' };
     let response=await chrome.runtime.sendMessage(request);
     if(!response?.ok&&['ROXY_CREATE_START','ROXY_REVIEW_START'].includes(request.type)&&response?.repeat&&window.confirm('同样商品的上一张无 PO 订单 '+response.repeat.number+' 已完成商品填写。只有确实要创建独立的新订单才继续。确认新建另一张相同订单？')){
       response=await chrome.runtime.sendMessage({...request,repeatReceiptId:response.repeat.id});
@@ -188,7 +186,7 @@ customerKind.onchange=()=>{confirmWrite.checked=false;if(customerKind.value!=='r
 ttStores.onchange=()=>{if(ttStores.value)shipToSelection.value=ttStores.value;confirmWrite.checked=false;render();};
 storeNumber.oninput=()=>{if(!shipToSelection.value||shipToSelection.value===lastStore)shipToSelection.value=storeNumber.value;lastStore=storeNumber.value;confirmWrite.checked=false;render();};
 shipToSelection.oninput=poNumber.oninput=()=>{confirmWrite.checked=false;render();};
-first.onchange = kind.onchange = orderNumber.oninput = () => { confirmWrite.checked = false; render(); };
+kind.onchange = orderNumber.oninput = () => { confirmWrite.checked = false; render(); };
 confirmWrite.onchange = render;
 chrome.storage.onChanged.addListener((changes, area) => {
   if ((area === 'session' && (changes.cart || changes.fillReport || changes.creationReport || changes.oneClickReview)) || (area==='local'&&changes.crvRules)) render();
