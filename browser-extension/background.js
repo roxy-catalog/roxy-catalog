@@ -374,32 +374,44 @@ async function creationFrames(run) {
   return chrome.scripting.executeScript({target:{tabId:run.tabId,allFrames:true}, files:['create.js']});
 }
 
-async function verifyCreatedHeader(run,number) {
+// Reload the actual freshly saved order once, in the same foreground tab.
+// BC's background mode=View page may not render Shipping controls or may
+// redirect before the read-only probe. A fresh document of the exact saved
+// order is a server readback, not reliance on the old edit controls.
+async function verifyCreatedHeader(run,number,priorDocumentId) {
   const original=await chrome.tabs.get(run.tabId);
-  const viewUrl=quoteViewUrl(original.url);
-  if(!viewUrl||!await creationGate(run,'42'))return false;
-  const view=await chrome.tabs.create({url:viewUrl,windowId:run.windowId,active:false});
-  try{
-    for(let i=0;i<40;i++){
-      if(!await creationGate(run,'42'))return false;
-      const tab=await chrome.tabs.get(view.id);
-      if(tab.active)return false;
-      if(tab.status==='complete'&&tab.url===viewUrl){
-        const frames=await chrome.scripting.executeScript({target:{tabId:view.id,allFrames:true},files:['fill.js']}).catch(()=>[]);
-        const matches=frames.filter(f=>f.documentId&&f.result?.documentKind==='order'&&f.result.documentNumber===number);
-        if(matches.length>1)return false;
-        if(matches.length===1){
-          const r=matches[0].result;
-          if(r.orderStatus==='open'&&r.customerNumber===run.customer&&(!run.shipToCode?r.shipping?.mode==='default':r.shipping?.mode==='alternate'&&String(r.shipping.code||'').trim().toUpperCase()===run.shipToCode.toUpperCase())&&(!run.externalDocumentNo||r.externalDocumentNo===run.externalDocumentNo)&&(!run.expectedCustomerName||r.customerName===run.expectedCustomerName))return true;
+  const bookmark=new URL(original.url).searchParams.get('bookmark');
+  if(!bookmark||!priorDocumentId||!await creationGate(run,'42'))throw Error('新订单缺少已保存书签或已离开前台；未写商品。');
+  await chrome.tabs.reload(run.tabId);
+  let previous=null,stable=0,last='等待新订单页面加载';
+  for(let i=0;i<120;i++){
+    if(!await creationGate(run,'42'))throw Error('复核时 BC 已离开前台；未写商品。');
+    const tab=await chrome.tabs.get(run.tabId);
+    if(tab.status==='complete'){
+      const frames=await chrome.scripting.executeScript({target:{tabId:run.tabId,allFrames:true},files:['fill.js']}).catch(()=>[]);
+      const matches=frames.filter(f=>f.documentId&&f.documentId!==priorDocumentId&&f.result?.documentKind==='order'&&f.result.documentNumber===number);
+      if(matches.length>1)throw Error('重新加载后出现多个相同订单框架；未写商品。');
+      if(matches.length===1){
+        const frame=matches[0],r=frame.result;
+        if(r.orderStatus!=='open')last='订单 Open 状态不可核对';
+        else if(r.customerNumber!==run.customer)last='客户编号不可核对或不一致';
+        else if(!run.shipToCode?r.shipping?.mode!=='default':r.shipping?.mode!=='alternate'||String(r.shipping.code||'').trim().toUpperCase()!==run.shipToCode.toUpperCase())last='已保存 Ship-to 不可核对或不一致';
+        else if(String(r.externalDocumentNo||'').trim()!==String(run.externalDocumentNo||'').trim())last='已保存 External Document No. 不可核对或不一致';
+        else if(run.expectedCustomerName&&r.customerName!==run.expectedCustomerName)last='已保存 Customer Name 不可核对或不一致';
+        else if(!r.ready||!r.emptyOrder||r.blankRows<1)last='重新加载后未识别唯一空白 Lines';
+        else {
+          const fingerprint=JSON.stringify([frame.documentId,r.documentNumber,r.customerNumber,r.shipping,r.externalDocumentNo,r.customerName,r.blankRows]);
+          if(fingerprint===previous)stable++;else {previous=fingerprint;stable=1;}
+          if(stable>=2)return true;
+          last='等待已保存单头稳定';
+          await pause(250);continue;
         }
-      }
-      await pause(250);
+      } else last='尚未读取到重新加载后的准确订单号';
     }
-    return false;
-  }finally{
-    const tab=await chrome.tabs.get(view.id).catch(()=>null);
-    if(tab&&!tab.active)await chrome.tabs.remove(view.id).catch(()=>{});
+    previous=null;stable=0;
+    await pause(250);
   }
+  throw Error('重新加载订单 '+number+' 后：'+last+'；禁止写入商品。');
 }
 
 async function launchCreation(run) {
@@ -471,11 +483,11 @@ async function launchCreation(run) {
     const tab=await chrome.tabs.get(run.tabId);
     if(!new URL(tab.url).searchParams.get('bookmark'))throw Error('新订单编号已识别，但尚无保存书签。');
     const checks=await chrome.scripting.executeScript({target:{tabId:run.tabId,allFrames:true},files:['fill.js']});
-    const exact=checks.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order'&&f.result.documentNumber===number&&f.result.orderStatus==='open'&&f.result.emptyOrder===true&&f.result.customerReadable&&(!run.expectedCustomerName||f.result.customerName===run.expectedCustomerName)&&(!run.externalDocumentNo||f.result.externalDocumentNo===run.externalDocumentNo)&&(!run.shipToCode?f.result.shipping?.mode==='default':f.result.shipping?.mode==='alternate'&&String(f.result.shipping?.code||'').trim().toUpperCase()===run.shipToCode.toUpperCase()));
+    const exact=checks.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order'&&f.result.documentNumber===number&&f.result.orderStatus==='open'&&f.result.emptyOrder===true&&f.result.customerReadable&&f.result.customerNumber===run.customer&&(!run.expectedCustomerName||f.result.customerName===run.expectedCustomerName)&&(!run.externalDocumentNo||f.result.externalDocumentNo===run.externalDocumentNo)&&(!run.shipToCode?f.result.shipping?.mode==='default':f.result.shipping?.mode==='alternate'&&String(f.result.shipping?.code||'').trim().toUpperCase()===run.shipToCode.toUpperCase()));
     if(exact.length!==1)throw Error('新订单未通过空白行及所确认送货地址检查。');
     if(run.shipToCode||run.externalDocumentNo){
-      await creationReport(run,{number,stage:'独立核对已保存的单头'});
-      if(!await verifyCreatedHeader(run,number))throw Error('无法独立核对已保存的 Ship-to 或 External Document No.；禁止写入商品。');
+      await creationReport(run,{number,stage:'重新加载同一订单，核对已保存的单头'});
+      await verifyCreatedHeader(run,number,exact[0].documentId);
     }
     await saveReceipt(run,{state:'created',number},{pendingCreation:null,lastCreatedCaptureId:run.captureId});
     await creationReport(run,{state:'created',number,stage:'订单已创建；转入商品填写'});

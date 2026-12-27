@@ -11,7 +11,7 @@ const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' 
 const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
 const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
 
-function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules, customerLabel, savedExternalDocumentNo, customerBaseName, savedCustomerName, initialLocal, oneClick=false, otherBcUrl } = {}) {
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules, customerLabel, savedExternalDocumentNo, customerBaseName, savedCustomerName, initialLocal, oneClick=false, otherBcUrl, reloadScenario } = {}) {
   const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
   const catalog={id:7,windowId:3,active:oneClick,url:'https://raw.githack.com/roxy-catalog/roxy-catalog/fixture/index.html'};
   if(oneClick)tab.active=false;
@@ -29,6 +29,8 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
   const opened = [];
   const closed = [];
   let reader;
+  let reloads=0;
+  let reloadProbes=0;
   let onMessage;
   let onActivated;
   let complete;
@@ -54,6 +56,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
         reader = { ...options, id: 9, status: 'complete' };
         return reader;
       },
+      async reload(id) { assert.equal(id,tab.id);reloads++; if(reloadScenario==='wrong-company')tab.url=tab.url.replace('Demo%20Company','Other%20Company');tab.status='complete'; },
       async remove(id) { closed.push(id); },
       onActivated: { addListener: fn => { onActivated = fn; } },
       onRemoved: { addListener() {} }, onUpdated: { addListener() {} },
@@ -95,8 +98,10 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
         assert.equal(options.target.allFrames, true);
         if(options.files[0]==='create.js')return [{documentId:'new-frame',result:tab.url.includes('page=9305')?{listReady:true}:{blankReady:true}}];
         assert.deepEqual([...options.files], ['fill.js']);
-        const documents = options.target.tabId === reader?.id ? ['saved-frame'] : candidates;
-        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, projectReadable:true, customerNumber:'100139', shipping: options.target.tabId === reader?.id && savedShipping ? savedShipping : shipping, ...docDetails, ...(options.target.tabId===reader?.id&&savedExternalDocumentNo!==undefined?{externalDocumentNo:savedExternalDocumentNo}:{}), ...(options.target.tabId===reader?.id&&savedCustomerName!==undefined?{customerName:savedCustomerName}:{}) } }));
+        const readback=options.target.tabId===reader?.id||(options.target.tabId===tab.id&&reloads>0);
+        if(reloads&&options.target.tabId===tab.id){reloadProbes++;if(reloadScenario==='delayed'&&reloadProbes<=3)return [];}
+        const documents = options.target.tabId === reader?.id ? ['saved-frame'] : (reloads&&reloadScenario!=='stale-document'?candidates.map(x=>x+'-reloaded'):candidates);
+        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, projectReadable:true, customerNumber:'100139', shipping: readback && savedShipping ? savedShipping : shipping, ...docDetails, ...(readback&&savedExternalDocumentNo!==undefined?{externalDocumentNo:savedExternalDocumentNo}:{}), ...(readback&&savedCustomerName!==undefined?{customerName:savedCustomerName}:{}), ...(reloads&&reloadScenario==='wrong-order'?{documentNumber:'S99999999'}:{}) } }));
       }
     }
   };
@@ -109,7 +114,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
       if (wait !== true) resolve(undefined);
     });
   }
-  return { send, tab, catalog, get reviewPage(){return reviewPage;}, session, local, messages, opened, closed, dispatched, finish: result => complete(result),
+  return { send, tab, catalog, get reviewPage(){return reviewPage;}, session, local, messages, opened, closed, get reloads(){return reloads;}, dispatched, finish: result => complete(result),
     activate: data => onActivated(data), focus: windowId => { focused = windowId === tab.windowId; focusChange(windowId); } };
 }
 
@@ -293,13 +298,12 @@ test('explicit Ship-to is selected, independently saved and handed to fill',asyn
   assert.deepEqual(s.messages.map(m=>m.message.type),['ROXY_CREATE_CLICK','ROXY_CREATE_CUSTOMER','ROXY_CREATE_SHIP_TO','ROXY_FILL_RUN']);
   assert.equal(s.messages[2].message.code,'A01');
   assert.equal(s.messages[3].message.shipToCode,'A01');
-  assert.equal(s.opened.length,1);assert.equal(s.opened[0].active,false);
-  assert.ok(s.opened[0].url.includes('mode=View'));
-  assert.deepEqual(s.closed,[9]);assert.equal(s.local.pendingCreation,null);
+  assert.equal(s.reloads,1);assert.equal(s.opened.length,0);assert.equal(s.local.pendingCreation,null);
+  assert.equal(s.messages[3].target.documentId,'quote-frame-reloaded');
   s.finish({ok:true,completed:1});
 });
 test('missing Ship-to or wrong saved address stops before fill and retains order ID',async()=>{
-  for(const scenario of [{createScenario:'ship-fail'},{savedShipping:{mode:'alternate',code:'A02'}}]){
+  for(const scenario of [{createScenario:'ship-fail'},{savedShipping:{mode:'alternate',code:'A02'}},{reloadScenario:'stale-document'},{reloadScenario:'wrong-order'},{reloadScenario:'wrong-company'}]){
     const s=harness({activeUrl:listUrl,docDetails:{...createdDetails,customerNumber:'100139'},shipToCode:'A01',shipping:{mode:'alternate',code:'A01'},...scenario});
     assert.equal((await s.send(createStart)).ok,true);
     for(let i=0;i<150&&s.session.creationReport.state==='running';i++)await new Promise(r=>setTimeout(r,2));
@@ -353,7 +357,7 @@ test('TAWA PO plus store is written only on new card, verified separately before
   await s.dispatched;
   assert.deepEqual(s.messages.map(m=>m.message.type),['ROXY_CREATE_CLICK','ROXY_CREATE_CUSTOMER','ROXY_CREATE_SHIP_TO','ROXY_CREATE_RANCH_NAME','ROXY_CREATE_EXTERNAL_DOC','ROXY_FILL_RUN']);
   assert.equal(s.messages[3].message.value,'TAWA SUPERMARKET, INC.1012');assert.equal(s.messages[4].message.value,'TESTPO #1012');assert.equal(s.messages[5].message.externalDocumentNo,'TESTPO #1012');
-  assert.equal(s.opened.length,1);s.finish({ok:true,completed:1});
+  assert.equal(s.reloads,1);assert.equal(s.opened.length,0);s.finish({ok:true,completed:1});
 });
 test('incorrect store suffix or saved External Document No. blocks product writes',async()=>{
   const config={activeUrl:listUrl,customerLabel:'TAWA SUPERMARKET, INC.1012',customerBaseName:'TAWA SUPERMARKET, INC.',docDetails:{...createdDetails,customerNumber:'100139',customerName:'TAWA SUPERMARKET, INC.1012',externalDocumentNo:'TESTPO #1012'},shipping:{mode:'alternate',code:'1012'}};
@@ -528,4 +532,15 @@ test('CRV line builder groups confirmed cartons and does not tag unknown or NONE
   const rows=ctx.roxyCrv.orderLines(items,plan);
   assert.equal(rows.length,5);assert.equal(rows[0].project,'CRV-GL');assert.equal(rows[1].project,'CRV-GL');
   assert.equal(rows[2].project,undefined);assert.equal(rows[3].project,undefined);assert.equal(rows[4].quantity,5);assert.equal(rows[4].number,'2018');
+});
+
+test('slow foreground reload of the saved 2675 order still hands off without creating twice',async()=>{
+  const s=harness({activeUrl:listUrl,docDetails:createdDetails,shipToCode:'2675',shipping:{mode:'alternate',code:'2675'},reloadScenario:'delayed'});
+  assert.equal((await s.send({...createStart,first:false})).ok,true);
+  await s.dispatched;
+  assert.equal(s.reloads,1);
+  assert.equal(s.messages.filter(m=>m.message.type==='ROXY_CREATE_CLICK').length,1);
+  assert.equal(s.messages.find(m=>m.message.type==='ROXY_FILL_RUN').message.shipToCode,'2675');
+  assert.equal(s.messages.find(m=>m.message.type==='ROXY_FILL_RUN').target.documentId,'quote-frame-reloaded');
+  s.finish({ok:true,completed:2});await until(()=>receipt(s).state==='filled');
 });
