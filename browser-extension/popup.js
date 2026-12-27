@@ -92,10 +92,10 @@ async function render() {
     confirmWrite.checked = false;
     customerKind.value=roxyOrderRules.classify(cart?.customerLabel,cart?.customerNumber);
     shipToSelection.value=cart?.shipToCode||'';
-    poNumber.value='';storeNumber.value=roxyOrderRules.storeHint(cart?.customerLabel);lastStore=storeNumber.value;
+    poNumber.value=cart?.poNumber||'';storeNumber.value=roxyOrderRules.storeHint(cart?.customerLabel);lastStore=storeNumber.value;
   }
   captureId = cart?.captureId;
-  summary.textContent = cart?.ok ? '客户 ' + cart.customerNumber + (cart.customerLabel?' · '+cart.customerLabel:'') + ' · ' + cart.lines.length + ' 行 · Ship-to: ' + (cart.shipToCode || '未指定（人工核对）') : '尚未读取购物车';
+  summary.textContent = cart?.ok ? (cart.source==='po'?'PO '+cart.poNumber+' · ':'')+'客户 ' + cart.customerNumber + (cart.customerLabel?' · '+cart.customerLabel:'') + ' · ' + cart.lines.length + ' 行 · Ship-to: ' + (cart.shipToCode || '未指定（人工核对）') : '尚未读取购物车';
   preview.replaceChildren();
   for (const line of (cart?.lines || []).slice(0, 50)) {
     const row = document.createElement('li');
@@ -122,7 +122,10 @@ async function render() {
   documentTarget.textContent = create ? ('新 Sales Order（'+(header?.shipToCode?'Ship-to: '+header.shipToCode:'默认送货地址')+'）') : order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
   kind.disabled = orderNumber.disabled = running;
   start.textContent=kind.value==='resume'?'核对并预览续填':create?'创建订单并填写':'开始自动填写';
-  start.disabled = !validReview || pending || running || dirty || !!crvError || !!headerError || !captureId || !confirmWrite.checked || (create && pendingCreation) || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
+  poNumber.readOnly=cart?.source==='po';
+  const importing=document.getElementById('poImport').open;
+  document.getElementById('capture').disabled=importing||running;
+  start.disabled = importing || (cart?.source==='po' && !create) || !validReview || pending || running || dirty || !!crvError || !!headerError || !captureId || !confirmWrite.checked || (create && pendingCreation) || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
   stop.hidden = !running;
   const report = fillReport;
   if (!report) { runOutput.textContent = ''; return; }
@@ -139,7 +142,7 @@ async function render() {
 }
 
 start.onclick = async () => {
-  if (pending || !confirmWrite.checked) return;
+  if (document.getElementById('poImport').open || pending || !confirmWrite.checked) return;
   pending = true;
   try {
     const request = { type: reviewMode?'ROXY_REVIEW_START':kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START',reviewId, confirmed: true, captureId, kind:kind.value==='resume'?'order':kind.value,resume:kind.value==='resume', orderNumber:orderNumber.value, crvRevision, customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:'' };

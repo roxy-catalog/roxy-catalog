@@ -1,5 +1,5 @@
 'use strict';
-importScripts('crv.js','order-rules.js');
+importScripts('po.js','crv.js','order-rules.js');
 
 const quote = 'Q00000109';
 let active;
@@ -295,13 +295,14 @@ function resumePrefix(lines,state,attempts) {
   return rows.length;
 }
 
-async function prepare(message) {
+async function prepare(message,fromCreation=false) {
   if (active || creation) throw Error('已有任务在执行。');
   if (message.confirmed !== true) throw Error('请先确认生产单据测试。');
   const target = message.kind === 'order' ? {kind:'order',number:String(message.orderNumber||'').trim().toUpperCase()} : {kind:'quote',number:quote};
   if (target.kind === 'order' && !/^S\d{5,15}$/.test(target.number)) throw Error('请输入 BC 当前新空白 Sales Order 的准确编号。');
   const { cart } = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('购物车预览已变化。请重新读取并确认。');
+  if(cart.source==='po' && (!fromCreation || message.poNumber!==cart.poNumber))throw Error('导入 PO 仅允许按原 PO 号码新建。');
   const products = normalize(cart, false);
   const crv = await verifiedCrvPlan(products,message);
   const lines = target.kind==='order'?roxyCrv.orderLines(products,crv.plan):products;
@@ -415,6 +416,7 @@ async function prepareCreation(message, selectedTab, activateTarget) {
   if (message.confirmed !== true) throw Error('请先确认新建订单和送货地址。');
   const {cart} = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('请重新读取购物车。');
+  if(cart.source==='po' && message.poNumber!==cart.poNumber)throw Error('PO 号码已变化，请重新导入。');
   const crv=await verifiedCrvPlan(normalize(cart,false),message);
   const header=roxyOrderRules.resolve(cart,message,'create');
   const {shipToCode,externalDocumentNo}=header;
@@ -565,7 +567,7 @@ async function launchCreation(run) {
     await ordered(async()=>{
       if(creation!==run || run.cancelled)throw Error(run.reason||'任务已停止。');
       creation=undefined;
-      const next=await prepare({confirmed:true,kind:'order',orderNumber:number,first:false,captureId:run.captureId,crvRevision:run.crvRevision,customerKind:run.customerKind,shipToSelection:run.shipToCode,poNumber:run.poNumber,storeNumber:run.storeNumber});
+      const next=await prepare({confirmed:true,kind:'order',orderNumber:number,first:false,captureId:run.captureId,crvRevision:run.crvRevision,customerKind:run.customerKind,shipToSelection:run.shipToCode,poNumber:run.poNumber,storeNumber:run.storeNumber},true);
       launch(next.run).catch(console.error);
     });
   } catch(e) {
@@ -606,6 +608,15 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const type = message?.type;
+  if(type==='ROXY_PO_STAGE' && extensionPopup(sender)){
+    ordered(async()=>{
+      if(active||creation)throw Error('任务执行中，请稍后导入。');
+      const draft=roxyPO.parse(message.account,message.po,message.text);
+      await chrome.storage.session.set({cart:{...draft,captureId:crypto.randomUUID()},oneClickReview:null});
+      return {ok:true};
+    }).then(respond,e=>respond({ok:false,error:e.message}));
+    return true;
+  }
   if(type==='ROXY_ORDER_RECONCILE'&&extensionUI(sender)){
     ordered(async()=>{
       if(active||creation)throw Error('有订单任务执行中，无法核对。');

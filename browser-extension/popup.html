@@ -23,9 +23,21 @@
   </style>
 </head>
 <body>
-  <h1>Roxy → BC 订单助手 v0.3.8</h1>
+  <h1>Roxy → BC 订单助手 v0.3.9</h1>
   <p id="reviewTarget" hidden role="status"></p>
   <button id="capture">读取 Catalog 购物车</button>
+  <details id="poImport">
+    <summary>导入 PO 明细</summary>
+    <p>每次一张 PO。导入只替换插件预览，Catalog 购物车不变。</p>
+    <label>BC 客户编号 <input id="poAccount" autocomplete="off"></label>
+    <label>PO 号码 <input id="poId" autocomplete="off" placeholder="不含门店后缀"></label>
+    <small>按商品编号、数量、单位排列。可粘贴表格或拖入 CSV、TSV、TXT。图片或 PDF 需先转为文字。</small>
+    <button id="poPrompt">复制给识别工具的提取指令</button>
+    <input id="poFile" type="file" accept=".csv,.txt,.tsv" aria-label="选择明细文件">
+    <textarea id="poRows" rows="6" style="width:100%;box-sizing:border-box" aria-label="PO 明细" placeholder="110055A,1,CS&#10;111565A,2,PCS"></textarea>
+    <p id="poNotice" role="status"></p>
+    <button id="poApply">检查并载入预览</button>
+  </details>
   <p id="cartSummary" aria-live="polite"></p>
   <ul id="preview" aria-label="待填写商品"></ul>
   <details>
@@ -81,6 +93,8 @@
   <script src="crv.js"></script>
   <script src="order-rules.js"></script>
   <script src="popup.js"></script>
+  <script src="po.js"></script>
+  <script src="po-ui.js"></script>
   <script src="diagnostics.js"></script>
 </body>
 </html>
