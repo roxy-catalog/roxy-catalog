@@ -6,7 +6,7 @@
     ['12620','Bellevue'],['12620 002','Bellevue'],
     ['13021','Chino Hills'],['13021 002','Chino Hills'],
     ['1600','San Jose'],['1600 002','San Jose'],
-    ['19630','Lynnwood / Grocery'],['19630 002','Lynnwood / Dairy']
+    ['19630','Lynnwood / Grocery'],['19630 002','Lynnwood / Dairy'],['2675','San Francisco / Grocery'],['2675 002','San Francisco / Dairy']
   ];
   const clean=v=>typeof v==='string'?v.trim():'';
   function classify(label,customerNumber){

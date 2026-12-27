@@ -434,7 +434,31 @@ async function packagedReview(){
           const named=await send({type:'ROXY_CREATE_RANCH_NAME',runId:'test',customer:'100139',number:'S12345678',value:'TAWA SUPERMARKET, INC.1012',original:'TAWA SUPERMARKET, INC.',store:'1012'});
           const ext=await send({type:'ROXY_CREATE_EXTERNAL_DOC',runId:'test',customer:'100139',number:'S12345678',value:'TESTPO #1012'});
           const overwrite=await send({type:'ROXY_CREATE_EXTERNAL_DOC',runId:'test',customer:'100139',number:'S12345678',value:'OTHER #1012'});
-          return {initial,before,clicked,blank,repeat,chosen,wrong,ship,named,ext,overwrite,actions:window.actions};
+          const previousActions=[...window.actions];
+          async function modalScenario(customerCode,duplicate=false){
+            const card=document.querySelector('form');
+            const select=document.getElementById('shee');
+            const input=document.getElementById('shcodeee');
+            select.selectedIndex=0;input.value='';document.getElementById('shipFields').hidden=true;
+            select.onchange=()=>{
+              document.getElementById('shipFields').hidden=false;
+              card.setAttribute('aria-hidden','true');
+              const dialog=document.createElement('form');
+              dialog.setAttribute('role','dialog');dialog.setAttribute('aria-labelledby','addressTitle');
+              dialog.innerHTML='<h1 id="addressTitle">选择 - Ship-to Address List - '+customerCode+' ∙ Test Customer</h1><div role="grid"><table><thead><tr><th></th><th><a title="Code">Code</a></th><th>Name</th></tr></thead></table><table><tbody><tr role="row" aria-selected="true"><td></td><td>19630 002</td><td>Dairy</td></tr><tr role="row" aria-selected="false"><td></td><td>19630</td><td>Grocery</td></tr>'+(duplicate?'<tr role="row" aria-selected="false"><td></td><td>19630</td><td>Duplicate</td></tr>':'')+'</tbody></table></div><button type="button">确定</button>';
+              document.body.append(dialog);
+              for(const row of dialog.querySelectorAll('tbody tr'))row.onclick=()=>{for(const r of dialog.querySelectorAll('tbody tr'))r.setAttribute('aria-selected',String(r===row));actions.push('modal-selected:'+row.cells[1].innerText);}
+              dialog.querySelector('button').onclick=()=>{input.value=dialog.querySelector('[aria-selected="true"]').cells[1].innerText;actions.push('modal-confirm:'+input.value);dialog.remove();card.removeAttribute('aria-hidden');};
+            };
+            const result=await send({type:'ROXY_CREATE_SHIP_TO',runId:'test',customer:'100139',number:'S12345678',code:'19630'});
+            const remaining=document.querySelector('[role="dialog"]');
+            if(remaining){remaining.remove();card.removeAttribute('aria-hidden');}
+            return {result,code:input.value};
+          }
+          const modal=await modalScenario('100139');
+          const wrongModal=await modalScenario('999999');
+          const duplicateModal=await modalScenario('100139',true);
+          return {initial,before,clicked,blank,repeat,chosen,wrong,ship,named,ext,overwrite,actions:previousActions,modal,wrongModal,duplicateModal,modalActions:window.actions.slice(previousActions.length)};
         });
         assert.equal(result.initial.listReady,true);
         assert.deepEqual(result.before,[]);
@@ -448,7 +472,11 @@ async function packagedReview(){
         assert.deepEqual(result.ext,{ok:true,value:'TESTPO #1012'});
         assert.equal(result.overwrite.ok,false);
         assert.deepEqual(result.actions,['new','lookup:100139','selected','ship-mode','ship-lookup','ship-selected','name:TAWA SUPERMARKET, INC.1012','external:TESTPO #1012']);
-        console.log('PASS automatic creation DOM');
+        assert.deepEqual(result.modal,{result:{ok:true,code:'19630'},code:'19630'});
+        assert.equal(result.wrongModal.result.ok,false);
+        assert.equal(result.duplicateModal.result.ok,false);
+        assert.deepEqual(result.modalActions,['modal-selected:19630','modal-confirm:19630']);
+        console.log('PASS automatic creation DOM and exact full Ship-to dialog');
       }finally{await page.close();}
     }
 

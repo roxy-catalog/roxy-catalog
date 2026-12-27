@@ -7,19 +7,20 @@
   const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
   const upper=v=>clean(v).toUpperCase();
   const shown=e=>Boolean(e?.getClientRects().length)&&getComputedStyle(e).visibility!=='hidden'&&!e.closest('[aria-hidden="true"],[inert]');
-  const all=(root,selector)=>[...root.querySelectorAll(selector)].filter(shown);
+  const laidOut=e=>Boolean(e?.getClientRects().length)&&getComputedStyle(e).visibility!=='hidden';
+  const all=(root,selector,covered=false)=>[...root.querySelectorAll(selector)].filter(covered?laidOut:shown);
   const one=xs=>xs.length===1?xs[0]:null;
   const heading='h1,h2,h3,h4,[role="heading"]';
   const production=()=>location.origin==='https://businesscentral.dynamics.com'&&/\/Production\/?$/i.test(location.pathname);
-  const caption=(form,name)=>one(all(form,'[id$="lbl"]').filter(e=>upper(e.textContent)===upper(name)));
-  function control(form,name){
-    const label=caption(form,name);
+  const caption=(form,name,covered=false)=>one(all(form,'[id$="lbl"]',covered).filter(e=>upper(e.textContent)===upper(name)));
+  function control(form,name,covered=false){
+    const label=caption(form,name,covered);
     const e=label&&document.getElementById(label.id.slice(0,-3)+'ee');
-    return shown(e)&&form.contains(e)?e:null;
+    return (covered?laidOut(e):shown(e))&&form.contains(e)?e:null;
   }
   const text=e=>clean(e?.matches('input,textarea,select')?e.value:e?.innerText);
-  const number=form=>{
-    const heads=all(form,heading).map(e=>clean(e.innerText).match(/^(S\d{5,15})(?:\s*[∙·]\s*.*)?$/i)?.[1]).filter(Boolean);
+  const number=(form,covered=false)=>{
+    const heads=all(form,heading,covered).map(e=>clean(e.innerText).match(/^(S\d{5,15})(?:\s*[∙·]\s*.*)?$/i)?.[1]).filter(Boolean);
     return heads.length===1?upper(heads[0]):null;
   };
   const newForm=()=>one(all(document,'form').filter(f=>/^(新建\s*-\s*Sales Order|New\s*-\s*Sales Order)$/i.test(clean(f.getAttribute('aria-label')))));
@@ -116,6 +117,37 @@
     }finally{running=false;document.removeEventListener('keydown',cancel,true);document.removeEventListener('pointerdown',cancel,true);}
   }
 
+  function shipDialog(customer){
+    const dialogs=all(document,'[role="dialog"]').map(dialog=>{
+      const title=clean((dialog.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' ')||dialog.getAttribute('aria-label')||one(all(dialog,heading))?.innerText);
+      return {dialog,title};
+    }).filter(x=>/Ship-to Address List/i.test(x.title));
+    if(!dialogs.length)return null;
+    if(dialogs.length!==1)throw Error('存在多个 Ship-to 地址窗口。');
+    const {dialog,title}=dialogs[0];
+    const match=title.match(/^(?:(?:选择|Select)\s*-\s*)?Ship-to Address List\s*-\s*([a-z0-9-]+)(?:\s*[∙·]\s*.*)?$/i);
+    if(!match||upper(match[1])!==upper(customer))throw Error('地址弹窗客户与已确认订单不一致。');
+    return dialog;
+  }
+  function dialogRow(dialog,expected){
+    const grid=one(all(dialog,'[role="grid"]'));
+    if(!grid)return null;
+    const headers=all(grid,'th,[role="columnheader"]');
+    const code=one(headers.filter(x=>[x.innerText,x.getAttribute('aria-label'),x.querySelector('a[title],button[title]')?.getAttribute('title')].some(v=>upper(v)==='CODE')));
+    if(!code||!Number.isInteger(code.cellIndex)||!headers.some(x=>upper(x.innerText)==='NAME'))return null;
+    const matches=all(grid,'tr,[role="row"]').map(row=>{
+      const cell=[...row.querySelectorAll('td,[role="gridcell"]')].find(c=>c.closest('tr,[role="row"]')===row&&c.cellIndex===code.cellIndex);
+      return {row,cell};
+    }).filter(x=>x.cell&&upper(x.cell.innerText)===upper(expected));
+    if(matches.length>1)throw Error('地址列表出现重复精确 Code，停止。');
+    return matches[0]||null;
+  }
+  // BC can cover the pinned card with a modal on selecting Alternate Shipping Address.
+  // Verify the underlying card without treating aria-hidden from this exact dialog as navigation.
+  function coveredCard(form,customer,orderNumber){
+    return form?.isConnected&&number(form,true)===orderNumber&&upper(text(control(form,'Customer No.',true)))===upper(customer)&&
+      ['OPEN','打开','开放'].includes(upper(text(control(form,'Status',true))))&&text(control(form,'Total Item Lines Entered',true))==='0';
+  }
   // All address mutations remain confined to the newly created and numbered card.
   async function selectShipTo(expected,customer,orderNumber,runId){
     if(running||!production()||document.visibilityState!=='visible'||!expected||!/^[a-z0-9 ._-]{1,20}$/i.test(expected))throw Error('Ship-to 请求不合法。');
@@ -129,6 +161,47 @@
       return shipping(form);
     };
     const permit=async()=>{ensure();await gate(runId,'42');return ensure();};
+    const modalGate=async dialog=>{
+      if(cancelled||document.visibilityState!=='visible'||shipDialog(customer)!==dialog||!coveredCard(form,customer,orderNumber))throw Error('地址弹窗或订单身份已改变。');
+      await gate(runId,'42');
+      if(cancelled||shipDialog(customer)!==dialog||!coveredCard(form,customer,orderNumber))throw Error('地址弹窗或订单身份已改变。');
+    };
+    const readSelected=async()=>{
+      let stable=0;
+      for(let i=0;i<125;i++){
+        if(shipDialog(customer)){await sleep(100);continue;}
+        const ship=ensure();
+        if(ship.mode==='alternate'&&upper(ship.code)===upper(expected)&&ship.input&&ship.input.getAttribute('aria-expanded')!=='true'&&!lookup(ship.input,expected,'CODE')){
+          if(++stable>=4)return {ok:true,code:expected};
+        }else stable=0;
+        await sleep(100);
+      }
+      throw Error('无法核对已选择的 Ship-to Code；停止商品填写。');
+    };
+    const chooseDialog=async dialog=>{
+      let match;
+      for(let i=0;i<100;i++){
+        await modalGate(dialog);match=dialogRow(dialog,expected);if(match)break;await sleep(100);
+      }
+      if(!match)throw Error('完整 Ship-to Address List 中没有唯一精确门店 Code。');
+      if(match.row.getAttribute('aria-selected')!=='true'){
+        await modalGate(dialog);if(dialogRow(dialog,expected)?.cell!==match.cell)throw Error('门店选项已变化。');
+        click(match.cell);
+      }
+      for(let i=0;i<100;i++){
+        if(!shipDialog(customer))return await readSelected();
+        await modalGate(dialog);
+        const selected=dialogRow(dialog,expected);
+        if(selected?.row.getAttribute('aria-selected')==='true'){
+          const ok=one(all(dialog,'button,[role="button"]').filter(e=>['确定','OK'].includes(upper(e.innerText))&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'));
+          if(!ok)throw Error('没有唯一可用的地址确认按钮。');
+          await modalGate(dialog);if(dialogRow(dialog,expected)?.row.getAttribute('aria-selected')!=='true')throw Error('已选门店发生变化。');
+          click(ok);return await readSelected();
+        }
+        await sleep(100);
+      }
+      throw Error('未能确认选中的门店行。');
+    };
     running=true;document.addEventListener('keydown',cancel,true);document.addEventListener('pointerdown',cancel,true);
     try{
       let ship=await permit();
@@ -144,10 +217,11 @@
         select.dispatchEvent(new Event('input',{bubbles:true,composed:true}));
         select.dispatchEvent(new Event('change',{bubbles:true,composed:true}));
       }
-      let input;
+      let input,ready=0;
       for(let i=0;i<100;i++){
+        const dialog=shipDialog(customer);if(dialog)return await chooseDialog(dialog);
         ship=ensure();
-        if(ship.mode==='alternate'&&ship.input instanceof HTMLInputElement&&!ship.input.disabled&&!ship.input.readOnly){input=ship.input;break;}
+        if(ship.mode==='alternate'&&ship.input instanceof HTMLInputElement&&!ship.input.disabled&&!ship.input.readOnly){input=ship.input;if(++ready>=4)break;}else ready=0;
         await sleep(100);
       }
       if(!input)throw Error('未找到 Shipping 区域可编辑的 Code。');
@@ -156,6 +230,7 @@
       setInput(input,expected);
       let option;
       for(let i=0;i<100;i++){
+        const dialog=shipDialog(customer);if(dialog)return await chooseDialog(dialog);
         ship=ensure();
         if(ship.mode!=='alternate'||ship.input!==input||upper(input.value)!==upper(expected))throw Error('Ship-to 输入发生变化。');
         option=lookup(input,expected,'CODE');
@@ -165,17 +240,8 @@
       if(!option)throw Error('找不到唯一、精确的 Ship-to Code；未开始商品填写。');
       if((await permit()).input!==input||lookup(input,expected,'CODE')!==option)throw Error('Ship-to 下拉选项发生变化。');
       click(option);
-      let stable=0;
-      for(let i=0;i<125;i++){
-        ship=ensure();
-        // The lookup must have closed; typing a Code alone is not sufficient.
-        if(ship.mode==='alternate'&&upper(ship.code)===upper(expected)&&
-           !lookup(input,expected,'CODE')&&input.getAttribute('aria-expanded')!=='true'){
-          if(++stable>=4)return {ok:true,code:expected};
-        }else stable=0;
-        await sleep(100);
-      }
-      throw Error('无法核对选定 Ship-to Code；停止商品填写。');
+      const dialog=shipDialog(customer);if(dialog)return await chooseDialog(dialog);
+      return await readSelected();
     }finally{running=false;document.removeEventListener('keydown',cancel,true);document.removeEventListener('pointerdown',cancel,true);}
   }
 
