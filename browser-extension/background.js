@@ -548,6 +548,36 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const type = message?.type;
+  if(type==='ROXY_ORDER_RECONCILE'&&extensionUI(sender)){
+    ordered(async()=>{
+      if(active||creation)throw Error('有订单任务执行中，无法核对。');
+      const {cart}=await chrome.storage.session.get('cart');
+      if(!cart?.captureId)throw Error('请先读取 Catalog 购物车。');
+      const expected=normalize(cart,false);
+      const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+      if(!authorizedTab(tab,{kind:'order'}))throw Error('请先打开目标 BC Sales Order 详情页。');
+      const frames=await chrome.scripting.executeScript({target:{tabId:tab.id,allFrames:true},files:['fill.js']});
+      const found=frames.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order');
+      if(found.length!==1)throw Error('无法唯一识别 Sales Order 和 Lines。');
+      const state=found[0].result;
+      if(state.orderStatus!=='open'||state.customerNumber!==cart.customerNumber)throw Error('订单不是 Open 或客户编号不匹配。');
+      if(!Array.isArray(state.savedLines)||state.savedLines.length>=100)throw Error('商品行可能被截断，停止核对。');
+      const matched=[],missing=[],conflicts=[];
+      const seen=new Set();
+      for(const line of expected){
+        const sku=String(line.sku).trim().toUpperCase();
+        if(seen.has(sku))throw Error('购物车含重复 SKU，需人工核对。');
+        seen.add(sku);
+        const rows=state.savedLines.filter(row=>row.sku===sku&&row.type==='ITEM');
+        if(!rows.length){missing.push(sku);continue;}
+        if(rows.length!==1||rows[0].quantity!==line.quantity||rows[0].unit!==String(line.unit).trim().toUpperCase())conflicts.push(sku);
+        else matched.push(sku);
+      }
+      const unknown=state.savedLines.filter(row=>row.type==='ITEM'&&!seen.has(row.sku));
+      if(unknown.length)conflicts.push('订单另有商品 '+unknown.map(row=>row.sku).join('、'));
+      return {ok:true,number:state.documentNumber,matched,missing,conflicts,unclassified:[]};
+    }).then(respond,e=>respond({ok:false,error:e.message}));return true;
+  }
   if(type==='ROXY_CATALOG_HANDOFF'&&sender.id===chrome.runtime.id&&isCatalog(sender.url)){
     ordered(()=>catalogReview(sender)).then(respond,e=>respond({ok:false,error:e.message}));return true;
   }
