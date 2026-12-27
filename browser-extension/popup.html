@@ -23,7 +23,7 @@
   </style>
 </head>
 <body>
-  <h1>Roxy → BC 订单助手 v0.4.4</h1>
+  <h1>Roxy → BC 订单助手 v0.4.5</h1>
   <p id="reviewTarget" hidden role="status"></p>
   <button id="capture">读取 Catalog 购物车</button>
   <details id="poImport">
@@ -68,6 +68,7 @@
     <label>Ship-to Code <input id="shipToSelection" maxlength="20" autocomplete="off" placeholder="完整代码，保留空格"></label>
     <label>PO 号码 <input id="poNumber" maxlength="35" autocomplete="off" placeholder="不含 # 门店号"></label>
     <label id="ranchStore" hidden>大华门店号 <input id="storeNumber" maxlength="8" inputmode="numeric" autocomplete="off" placeholder="原始门店号"></label>
+    <p id="shipChange" role="alert" hidden style="background:#fff3d9;color:#704009;padding:8px;border-radius:6px"></p>
     <p id="headerPreview" role="status" style="white-space:pre-wrap"></p>
   </div>
   <label id="orderLabel" hidden>当前订单编号<input id="orderNumber" maxlength="16" placeholder="S00000000" autocomplete="off"></label>

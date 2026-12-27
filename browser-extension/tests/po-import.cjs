@@ -26,6 +26,10 @@ chrome.storage.session={get:async()=>session,set:async x=>Object.assign(session,
 const send=(text,draftKey='poDraftV1_8')=>new Promise(resolve=>listener({draftKey,type:'ROXY_PO_STAGE',account:'00123',po:'PO-001',text},{id:'x',url:'popup.html'},resolve));
 assert.equal((await send(good,'poDraftV1_9')).ok,false);
 assert.equal(session.cart,undefined);
+const mismatch=await new Promise(resolve=>listener({type:'ROXY_PO_STAGE',tt:true,account:'2750',po:'PO-2',text:good},{id:'x',url:'popup.html'},resolve));
+assert.equal(mismatch.ok,false);
+assert.match(mismatch.error,/大华/);
+assert.equal(session.cart,undefined);
 assert.ok((await send(good)).ok);
 assert.equal(session.poDraftV1_8,null);
 assert.equal(session.poDraftV1_9.body,'other');

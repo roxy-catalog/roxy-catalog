@@ -95,7 +95,7 @@ async function render() {
     poNumber.value=cart?.poNumber||'';storeNumber.value=roxyOrderRules.storeHint(cart?.customerLabel);lastStore=storeNumber.value;
   }
   captureId = cart?.captureId;
-  summary.textContent = cart?.ok ? (cart.source==='po'?'PO '+cart.poNumber+' · ':'')+'客户 ' + cart.customerNumber + (cart.customerLabel?' · '+cart.customerLabel:'') + ' · ' + cart.lines.length + ' 行 · Ship-to: ' + (cart.shipToCode || '未指定（人工核对）') : '尚未读取购物车';
+  summary.textContent = cart?.ok ? (cart.source==='po'?'PO '+cart.poNumber+' · ':'')+'客户 ' + cart.customerNumber + (cart.customerLabel?' · '+cart.customerLabel:'') + ' · ' + cart.lines.length + ' 行 · ' + roxyOrderRules.totals(cart.lines) + (kind.value==='quote'?' · Ship-to '+(cart.shipToCode||'未指定'):'') : '尚未读取购物车';
   preview.replaceChildren();
   for (const line of (cart?.lines || []).slice(0, 50)) {
     const row = document.createElement('li');
@@ -108,18 +108,26 @@ async function render() {
   customerKind.disabled=running||inferred!=='ordinary';
   ttStores.hidden=customerKind.value!=='tt';ranchStore.hidden=customerKind.value!=='ranch';
   if(customerKind.value==='tt'){
-    const choices=[['','请选择已知门店（也可手填其他准确 Code）'],...roxyOrderRules.stores.map(([code,label])=>[code,code+' · '+label])];
+    const choices=[['','请选择已知门店（也可手填其他准确 Code）'],...roxyOrderRules.stores.map(([code])=>[code,roxyOrderRules.storeLabel(code)])];
     ttStores.replaceChildren(...choices.map(([value,label])=>new Option(label,value)));ttStores.value=choices.some(([v])=>v===shipToSelection.value)?shipToSelection.value:'';
   }
   let header,headerError='';
   try {header=roxyOrderRules.resolve(cart||{}, {customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:''},kind.value);}
   catch(e){headerError=e.message;}
-  headerPreview.textContent=headerError||(!header?'':['Ship-to：'+(header.shipToCode||'默认/现有地址'),header.externalDocumentNo?'External Document No.：'+header.externalDocumentNo:'',header.kind==='ranch'?'Customer Name：TAWA SUPERMARKET, INC.'+header.storeNumber:'',customerKind.value==='tt'?'ROBBEN 是承运方，不能代替最终门店 Ship-to。':''].filter(Boolean).join('\n'));
+  const tt=header?.kind==='tt';
+  const ship=header?.shipToCode;
+  const destination=ship?(tt?roxyOrderRules.storeLabel(ship):ship):'默认送货地址';
+  const previous=cart?.shipToCode?.trim();
+  const changed=tt && previous && ship!==previous;
+  const warning=document.getElementById('shipChange');
+  warning.hidden=!changed;
+  warning.textContent=changed?'门店已更改，请核对原单。原选择为 '+roxyOrderRules.storeLabel(previous)+'，本次将使用 '+destination+'。':'';
+  headerPreview.textContent=headerError||(!header?'':['Ship-to：'+(ship?destination:'默认/现有地址'),header.externalDocumentNo?'External Document No.：'+header.externalDocumentNo:'',header.kind==='ranch'?'Customer Name：TAWA SUPERMARKET, INC.'+header.storeNumber:'',customerKind.value==='tt'?'ROBBEN 是承运方，不能代替最终门店 Ship-to。':''].filter(Boolean).join('\n'));
   shipToSelection.disabled=ttStores.disabled=poNumber.disabled=storeNumber.disabled=running;
   document.getElementById('reconcile').hidden=!order;
   document.getElementById('reconcileOutput').hidden=!order;
   orderLabel.hidden = !order;
-  documentTarget.textContent = create ? ('新 Sales Order（'+(header?.shipToCode?'Ship-to: '+header.shipToCode:'默认送货地址')+'）') : order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
+  documentTarget.textContent = create ? ('新 Sales Order（'+(headerError?'请先核对单头':destination)+'）') : order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
   kind.disabled = orderNumber.disabled = running;
   start.textContent=kind.value==='resume'?'核对并预览续填':create?'创建订单并填写':'开始自动填写';
   poNumber.readOnly=cart?.source==='po';
@@ -202,7 +210,7 @@ crvCopy.onclick=async()=>{
 };
 crvCopyCompleted.onclick=async()=>{if(completedCrv)await copyCrv(completedCrv.lines,completedCrv.number);};
 customerKind.onchange=()=>{confirmWrite.checked=false;if(customerKind.value!=='ranch'){storeNumber.value='';lastStore='';}render();};
-ttStores.onchange=()=>{if(ttStores.value)shipToSelection.value=ttStores.value;confirmWrite.checked=false;render();};
+ttStores.onchange=()=>{shipToSelection.value=ttStores.value;confirmWrite.checked=false;render();};
 storeNumber.oninput=()=>{if(!shipToSelection.value||shipToSelection.value===lastStore)shipToSelection.value=storeNumber.value;lastStore=storeNumber.value;confirmWrite.checked=false;render();};
 shipToSelection.oninput=poNumber.oninput=()=>{confirmWrite.checked=false;render();};
 kind.onchange = orderNumber.oninput = () => { confirmWrite.checked = false; render(); };

@@ -616,6 +616,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if(active||creation)throw Error('任务执行中，请稍后导入。');
       const draft=roxyPO.parse(message.account,message.po,message.text);
       if(message.tt===true){
+        if(roxyOrderRules.classify('',draft.customerNumber)==='ranch')
+          throw Error('识别到 T&T 采购单，但填写的是大华客户编号，请核对。');
         draft.customerLabel='T&T';
         if(message.store && roxyOrderRules.stores.some(([code])=>code===message.store))draft.shipToCode=message.store;
       }

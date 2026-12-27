@@ -8,6 +8,20 @@
     ['1600','San Jose'],['1600 002','San Jose'],
     ['19630','Lynnwood / Grocery'],['19630 002','Lynnwood / Dairy'],['2675','San Francisco / Grocery'],['2675 002','San Francisco / Dairy']
   ];
+  function storeLabel(code){
+    const match=stores.find(([id])=>id===code);
+    if(!match)return code;
+    const city=match[1].split(' / ')[0];
+    return city+' / '+(code.endsWith(' 002')?'Dairy':'Grocery')+' · '+code;
+  }
+  function totals(lines){
+    const units=new Map();
+    for(const line of lines){
+      const unit=line.unit.toUpperCase();
+      units.set(unit,(units.get(unit)||0)+line.quantity);
+    }
+    return [...units].map(([unit,qty])=>qty+' '+unit).join(' · ');
+  }
   const clean=v=>typeof v==='string'?v.trim():'';
   function classify(label,customerNumber){
     if(clean(customerNumber)==='2750')return 'ranch';
@@ -31,6 +45,8 @@
     if(typeof raw!=='string'||!/^[a-z0-9 ._-]{0,20}$/i.test(raw.trim()))throw Error('Ship-to Code 格式无效。');
     if(mode==='quote')return {kind:'ordinary',shipToCode:raw.trim(),externalDocumentNo:''};
     const inferred=classify(cart?.customerLabel,cart?.customerNumber);
+    if(cart.source==='po' && classify(cart.customerLabel)==='tt' && inferred==='ranch')
+      throw Error('T&T 采购单与大华客户编号冲突，请核对客户编号。');
     const kind=message.customerKind||inferred;
     if(!['ordinary','tt','ranch'].includes(kind)||inferred!=='ordinary'&&kind!==inferred)throw Error('客户类型与当前 Catalog 客户名称不匹配。');
     const code=message.shipToSelection==null?raw.trim():message.shipToSelection;
@@ -53,5 +69,5 @@
     if(externalDocumentNo.length>35)throw Error('External Document No. 超过 35 字符。');
     return {kind,shipToCode,externalDocumentNo,storeNumber:kind==='ranch'?store.trim():''};
   }
-  globalThis.roxyOrderRules={stores,classify,storeHint,ranchName,resolve};
+  globalThis.roxyOrderRules={stores,storeLabel,totals,classify,storeHint,ranchName,resolve};
 })();
