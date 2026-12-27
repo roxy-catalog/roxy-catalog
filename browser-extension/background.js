@@ -590,6 +590,9 @@ chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   if (creation && windowId === creation.windowId && tabId !== creation.tabId) cancelCreation('已切换标签页。');
   if (active && windowId === active.windowId && tabId !== active.tabId) cancel('已切换标签页。');
 });
+chrome.windows.onRemoved?.addListener(id=>{
+  chrome.storage.session.remove('poDraftV1_'+id).catch(()=>{});
+});
 chrome.windows.onFocusChanged.addListener(windowId => {
   if (creation && windowId !== creation.windowId && !(creation.waiting && windowId === chrome.windows.WINDOW_ID_NONE)) cancelCreation('BC 窗口离开前台。');
   if (!active || windowId === active.windowId) return;
@@ -616,7 +619,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         draft.customerLabel='T&T';
         if(message.store && roxyOrderRules.stores.some(([code])=>code===message.store))draft.shipToCode=message.store;
       }
-      await chrome.storage.session.set({cart:{...draft,captureId:crypto.randomUUID()},oneClickReview:null});
+      const update={cart:{...draft,captureId:crypto.randomUUID()},oneClickReview:null};
+      if(message.draftKey){
+        const current=await chrome.windows.getCurrent();
+        if(message.draftKey!=='poDraftV1_'+current.id)throw Error('窗口已切换，请返回原窗口重试。');
+        update[message.draftKey]=null;
+      }
+      await chrome.storage.session.set(update);
       return {ok:true};
     }).then(respond,e=>respond({ok:false,error:e.message}));
     return true;

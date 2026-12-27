@@ -7,7 +7,7 @@ for(const [,id] of read('popup.html').matchAll(/ id="([^"]+)"/g)){
 }
 const session={};const calls=[];
 const ui=vm.createContext({AbortController,setTimeout,clearTimeout,TextDecoder,Option:function(name,value){this.text=name;this.value=value;},URLSearchParams,location:{search:''},document:{getElementById:id=>nodes[id],createElement:()=>({})},
- chrome:{storage:{session:{get:async()=>session},local:{get:async()=>({})},onChanged:{addListener(){}}},
+ chrome:{windows:{getCurrent:async()=>({id:8})},storage:{session:{get:async()=>session,set:async patch=>Object.assign(session,patch),remove:async k=>delete session[k]},local:{get:async()=>({})},onChanged:{addListener(){}}},
  runtime:{sendMessage:async req=>{
  calls.push(req.type);
  if(req.type==='ROXY_PO_STAGE')session.cart={...ui.roxyPO.parse(req.account,req.po,req.text),captureId:'new'};
@@ -58,7 +58,7 @@ for(const file of ['crv.js','order-rules.js','popup.js','po.js','po-ui.js'])vm.r
    assert.equal(nodes.poRows.value,'ITEM2,2,CS');
  }
  assert.doesNotMatch(read('popup.html'),/csv|tsv|txt/i);
- nodes.poReset.onclick();await ui.render();
+ await nodes.poReset.onclick();await ui.render();
  assert.equal(nodes.poRows.value,'');
  assert.equal(nodes.poManual.open,false);
  assert.equal(nodes.poNumber.value,'TEST-1');

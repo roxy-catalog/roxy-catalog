@@ -12,7 +12,54 @@
   };
   let scan=null,source=null;
   const pages=el('scanPage'),checked=el('scanConfirm'),apply=el('poApply');
-  for(const control of [body,el('poAccount'),el('poId')])control.oninput=()=>{checked.checked=false;panel.hasDraft=true;};
+  const account=el('poAccount'),number=el('poId'),draftStatus=el('poDraft');
+  let draftKey='',revision=0;
+  // Keep only editable fields and validation metadata. Files, source text,
+  // confirmation flags and the list of other pages stay in the popup.
+  function saveDraft(reading=false){
+    if(!draftKey)return;
+    const current=++revision;
+    const data={account:account.value,po:number.value,body:body.value,reading};
+    if(scan){
+      const {tt,city,dept,count,qty,split,note,pageNo}=scan;
+      data.scan={tt,city,dept,count,qty,split,note,pageNo};
+    }
+    if(data.body.length>65536){
+      draftStatus.textContent='明细过长，无法暂存。';
+      return chrome.storage.session.remove(draftKey).catch(()=>{});
+    }
+    draftStatus.textContent='正在暂存…';
+    return chrome.storage.session.set({[draftKey]:data}).then(()=>{
+      if(current===revision)draftStatus.textContent=reading?'识别期间请保持弹窗打开。':'草稿已暂存至本次浏览器会话。';
+    },()=>{if(current===revision)draftStatus.textContent='暂存失败，请勿关闭弹窗。';});
+  }
+  async function restore(){
+    panel.hidden=true;panel.hasDraft=true;
+    try{
+      const win=await chrome.windows.getCurrent();
+      draftKey='poDraftV1_'+win.id;
+      const data=(await chrome.storage.session.get(draftKey))[draftKey];
+      panel.hasDraft=!!data;
+      if(!data)return;
+      account.value=data.account;number.value=data.po;body.value=data.body;
+      scan=data.scan||null;
+      checked.checked=confirmWrite.checked=false;
+      el('scanCheck').hidden=!scan;
+      el('scanInfo').textContent=scan?.note||'';
+      el('poManualTitle').textContent=scan?'核对或编辑识别明细':'手动粘贴（备用）';
+      panel.open=el('poManual').open=true;
+      draftStatus.textContent='已恢复本窗口草稿'+(scan?.pageNo?' · 第 '+scan.pageNo+' 页':'');
+      notice.textContent=data.reading?'上次识别中断，请重新选文件或手动粘贴。':scan?.split?'同一 PO 跨页，请合并后手动粘贴。':'请重新核对明细。查看原文件或切换页面需重新选文件。';
+    }catch{
+      panel.hasDraft=false;draftKey='';
+      draftStatus.textContent='草稿暂存不可用，请保持弹窗打开。';
+    }finally{panel.hidden=false;await render();}
+  }
+  restore();
+  for(const control of [body,account,number])control.oninput=()=>{
+    checked.checked=false;panel.hasDraft=true;confirmWrite.checked=false;
+    return saveDraft(body.disabled);
+  };
   function resetFile(){
     el('poManual').open=false;
     el('poManualTitle').textContent='手动粘贴（备用）';
@@ -22,7 +69,12 @@
     for(const id of ['pageLabel','scanSource','scanCheck'])el(id).hidden=true;
     pages.replaceChildren();panel.hasDraft=false;
   }
-  el('poReset').onclick=()=>{resetFile();panel.open=false;confirmWrite.checked=false;render();};
+  el('poReset').onclick=async()=>{
+    ++revision;
+    try{if(draftKey)await chrome.storage.session.remove(draftKey);}
+    catch{notice.textContent='未能清除草稿，请重试。';return;}
+    draftStatus.textContent='';resetFile();panel.open=false;confirmWrite.checked=false;await render();
+  };
   async function loadFile(f,page=1,switching=false){
     if(apply.disabled)return;
     if(!f||!/[.](pdf|png|jpe?g|webp)$/i.test(f.name)){
@@ -47,6 +99,7 @@
     try{
       notice.textContent='正在本机读取第 '+page+' 页，请保持弹窗打开…';
       el('poId').value='';
+      saveDraft(true);
       const progress=msg=>{if(!controller.signal.aborted)notice.textContent=msg;};
       const aborted=new Promise((_,reject)=>controller.signal.addEventListener('abort',()=>reject(controller.signal.reason),{once:true}));
       scan=await Promise.race([readPOFile(f,page,progress,controller.signal),aborted]);
@@ -73,7 +126,7 @@
     }finally{
       clearTimeout(timer);cancel.hidden=true;cancel.onclick=null;
       el('poReset').disabled=false;file.value='';apply.disabled=file.disabled=pages.disabled=body.disabled=false;
-      render();
+      saveDraft();render();
     }
   }
   pages.onchange=()=>loadFile(source,Number(pages.value),true);
@@ -85,7 +138,7 @@
   };
   el('poApply').onclick=async()=>{
     if(apply.disabled)return;
-    apply.disabled=file.disabled=pages.disabled=el('poReset').disabled=true;
+    apply.disabled=file.disabled=pages.disabled=el('poReset').disabled=account.disabled=number.disabled=body.disabled=true;
     try{
       if(scan?.split)throw Error('请放弃本次导入，再手动粘贴合并后的明细。');
       const draft=roxyPO.parse(el('poAccount').value,el('poId').value,body.value);
@@ -94,13 +147,14 @@
         (scan.qty && draft.lines.reduce((n,l)=>n+l.quantity,0)!==scan.qty)))throw Error('商品行数或数量合计不符，请核对原单。');
       const store=scan?.tt && scan.city && scan.dept ? roxyOrderRules.stores.find(([code,name])=>
         name.split(' / ')[0]===scan.city && code.endsWith(' 002')===(scan.dept==='Dairy'))?.[0]:'';
-      const result=await chrome.runtime.sendMessage({type:'ROXY_PO_STAGE',tt:!!scan?.tt,store,account:draft.customerNumber,po:draft.poNumber,text:body.value});
+      const result=await chrome.runtime.sendMessage({type:'ROXY_PO_STAGE',draftKey,tt:!!scan?.tt,store,account:draft.customerNumber,po:draft.poNumber,text:body.value});
       if(!result?.ok)throw Error(result?.error||'导入失败。');
+      ++revision;draftStatus.textContent='';
       kind.value='create';confirmWrite.checked=false;
       panel.hasDraft=false;checked.checked=false;panel.open=false;notice.textContent='';
       set('已载入 PO 预览，未写入 BC。请对照原单核对商品行、客户规则及送货地址。');
       await render();
     }catch(e){notice.textContent=e.message;}
-    finally{apply.disabled=file.disabled=pages.disabled=el('poReset').disabled=false;}
+    finally{apply.disabled=file.disabled=pages.disabled=el('poReset').disabled=account.disabled=number.disabled=body.disabled=false;}
   };
 })();

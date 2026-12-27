@@ -23,7 +23,7 @@
   </style>
 </head>
 <body>
-  <h1>Roxy → BC 订单助手 v0.4.3</h1>
+  <h1>Roxy → BC 订单助手 v0.4.4</h1>
   <p id="reviewTarget" hidden role="status"></p>
   <button id="capture">读取 Catalog 购物车</button>
   <details id="poImport">
@@ -44,6 +44,7 @@
       <textarea id="poRows" rows="6" style="width:100%;box-sizing:border-box" aria-label="PO 明细" placeholder="110055A,1,CS&#10;111565A,2,PCS"></textarea>
     </details>
     <button type="button" id="poCancel" hidden>取消读取</button>
+    <small id="poDraft" role="status"></small>
     <p id="poNotice" role="status"></p>
     <button id="poApply">检查并载入预览</button>
     <button id="poReset" type="button">放弃本次导入，保留原预览</button>
