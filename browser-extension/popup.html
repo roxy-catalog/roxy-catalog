@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Roxy → BC</title>
+  <style>
+    body { font: 14px/1.5 system-ui; width: 352px; padding: 12px 16px; color: #172a21; }
+    h1 { font-size: 20px; margin-top: 0; }
+    p { margin: 8px 0; }
+    label { display: block; margin: 8px 0; }
+    [hidden] { display: none !important; }
+    button { width: 100%; padding: 9px; margin: 4px 0; border: 0; border-radius: 7px; background: #205b47; color: #fff; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    #stop { background: #a12d2b; }
+    #preview { max-height: 115px; overflow: auto; margin: 4px 0; padding-left: 22px; }
+    #runOutput, #status { white-space: pre-wrap; overflow-wrap: anywhere; }
+    details { margin-top: 12px; }
+    details button, #copy { background: #ecf2ef; color: #172a21; }
+    summary { cursor: pointer; }
+    small { color: #4e5752; }
+    #status { max-height: 220px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1 id="extensionHeading">Roxy → BC 订单助手 v0.4.12</h1>
+  <p id="reviewTarget" hidden role="status"></p>
+  <button id="capture">读取 Catalog 购物车</button>
+  <details id="poImport">
+    <summary>导入 PO · PDF / 照片</summary>
+    <p>每次一张 PO。导入只替换插件预览，Catalog 购物车不变。</p>
+    <label>BC 客户编号 <input id="poAccount" autocomplete="off"></label>
+    <label>PO 号码 <input id="poId" autocomplete="off" placeholder="不含门店后缀"></label>
+    <small>选择或拖入 PDF、JPG、PNG、WebP。本地识别，每次选一页。请保持弹窗打开。</small>
+    <input id="poFile" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" aria-label="选择 PDF 或照片">
+    <label id="pageLabel" hidden>选择采购单页 <select id="scanPage" style="width:100%"></select></label>
+    <p id="scanInfo" role="status"></p>
+    <details hidden id="scanSource"><summary>查看识别原文</summary><pre id="scanText" style="white-space:pre-wrap;max-height:160px;overflow:auto"></pre></details>
+    <label id="scanCheck" hidden><input id="scanConfirm" type="checkbox"> 已核对原单页、PO 号、商品、数量和单位。T&amp;T 模板按 CS 箱计算。</label>
+    <details id="poManual">
+      <summary id="poManualTitle">手动粘贴（备用）</summary>
+      <small>每行填写商品编号、数量、单位，用空格、逗号或制表符分隔。</small>
+      <button id="poPrompt">复制给识别工具的提取指令</button>
+      <textarea id="poRows" rows="6" style="width:100%;box-sizing:border-box" aria-label="PO 明细" placeholder="110055A,1,CS&#10;111565A,2,PCS"></textarea>
+    </details>
+    <button type="button" id="poCancel" hidden>取消读取</button>
+    <small id="poDraft" role="status"></small>
+    <p id="poNotice" role="status"></p>
+    <button id="poApply">检查并载入预览</button>
+    <button id="poReset" type="button">放弃本次导入，保留原预览</button>
+  </details>
+  <p id="draftWarning" hidden>有未载入的明细。请展开导入区，载入或放弃后再继续。</p>
+  <p id="cartSummary" aria-live="polite"></p>
+  <ul id="preview" aria-label="待填写商品"></ul>
+  <details>
+    <summary>CRV 对照表（本机）</summary>
+    <label for="crvRules">每行：SKU G/L Account（非 CRV 商品填 NONE）</label>
+    <textarea id="crvRules" rows="5" style="width:100%;box-sizing:border-box" spellcheck="false" placeholder="SKU ACCOUNT"></textarea>
+    <small>已知账户：2013、2015、2016、2017、2018。按 CS 箱数汇总；未配置则不会自动推断。</small>
+    <button id="crvSave">保存对照表</button>
+  </details>
+  <p id="crvPreview" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
+  <button id="crvCopy" hidden>复制当前购物车 CRV 预览</button>
+  <label>单据类型 <select id="kind"><option selected value="create">Sales Order（自动新建）</option><option value="quote">Sales Quote（测试）</option><option value="order">Sales Order（新空白订单）</option><option value="resume">续填中断的订单（无 PO）</option></select></label>
+  <div id="headerPanel" hidden>
+    <label>客户规则 <select id="customerKind"><option value="ordinary">普通客户</option><option value="tt">T&amp;T（最终门店）</option><option value="ranch">大华 / TAWA（PO #门店号）</option></select></label>
+    <select id="ttStores" aria-label="T&amp;T 门店和部门" hidden style="width:100%"></select>
+    <label>Ship-to Code <input id="shipToSelection" maxlength="20" autocomplete="off" placeholder="完整代码，保留空格"></label>
+    <label>PO 号码 <input id="poNumber" maxlength="35" autocomplete="off" placeholder="不含 # 门店号"></label>
+    <label id="ranchStore" hidden>大华门店号 <input id="storeNumber" maxlength="8" inputmode="numeric" autocomplete="off" placeholder="原始门店号"></label>
+    <p id="shipChange" role="alert" hidden style="background:#fff3d9;color:#704009;padding:8px;border-radius:6px"></p>
+    <p id="headerPreview" role="status" style="white-space:pre-wrap"></p>
+  </div>
+  <label id="orderLabel" hidden>当前订单编号<input id="orderNumber" maxlength="16" placeholder="S00000000" autocomplete="off"></label>
+  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行，我已核对单头字段及 CRV 预览<span id="crvConfirm">（已配置 CRV 自动录入；未分类商品仍需核对）</span>。自动新建模式会创建订单并选择上述送货地址；BC 可能自动保存。</label>
+  <button id="start" disabled>开始自动填写</button>
+  <button id="stop" hidden>停止填写</button>
+  <p id="createOutput" role="status" style="white-space:pre-wrap"></p>
+  <button id="unlock" hidden>核对后解除新建锁</button>
+  <p id="runOutput" role="status"></p>
+  <button id="crvCopyCompleted" hidden>复制此次订单 CRV</button>
+  <textarea id="crvFallback" readonly hidden aria-label="手工复制 CRV 文本" rows="4" style="width:100%;box-sizing:border-box"></textarea>
+  <p id="status" role="status"></p>
+
+  <details>
+    <summary>开发者诊断与手动导出</summary>
+    <button id="reconcile" type="button">只读核对当前订单的商品差异</button>
+    <p id="reconcileOutput" role="status" style="white-space:pre-wrap"></p>
+    <button id="copy">复制原六列商品文本</button>
+    <button id="inspect">检查 BC 页面</button>
+    <button id="diagnostic">复制匿名页面诊断</button>
+    <button id="columns">复制四列结构诊断</button>
+    <button id="locate">定位四列表头</button>
+    <button id="rowprobe">检查商品行结构</button>
+    <button id="gridprobe">检查网格容器</button>
+    <button id="rowmap">映射商品行的列</button>
+    <button id="editormap">检查编辑控件</button>
+    <button id="preflight">检查可编辑行</button>
+    <label>测试 SKU<input id="lookupvalue" maxlength="40"></label>
+    <small>先手动打开 No. 下拉列表，再运行只读检查。</small>
+    <button id="lookupprobe">检查商品下拉选项</button>
+    <button id="lookupstructure">检查下拉表格结构</button>
+    <button id="lookuprows">检查下拉数据行</button>
+    <button id="lookupmatch">检查 SKU 精确匹配</button>
+  </details>
+  <script src="crv.js"></script>
+  <script src="order-rules.js"></script>
+  <script src="popup.js"></script>
+  <script src="po.js"></script>
+  <script src="vendor/tesseract.min.js"></script>
+  <script src="po-scan.js"></script>
+  <script src="po-reader.js"></script>
+  <script src="po-ui.js"></script>
+  <script src="diagnostics.js"></script>
+</body>
+</html>
