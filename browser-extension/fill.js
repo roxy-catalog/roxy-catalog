@@ -191,6 +191,13 @@
       projectReadable:Boolean(context?.fields.project),
       blankRows: context ? dataRows(context.grid).filter(row => blank(context, row)).length : 0,
       shipping: shipping(scope),
+      // Read-only snapshot for recovery diagnostics. Never include prices or
+      // unrelated order fields; only the line identity needed to detect duplicates.
+      savedLines: context ? rows.filter(row => !blank(context,row)).map(row => {
+        const data=readRow(context,row);
+        return { type:key(data.type), sku:key(data.item), quantity:numericQuantity(data.quantity),
+          unit:key(data.unit), project:key(data.project) };
+      }).filter(line => line.sku).slice(0,100) : [],
       childIframeCount: document.querySelectorAll('iframe').length,
       readOnly: true
     };
