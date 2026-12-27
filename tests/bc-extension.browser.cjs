@@ -251,6 +251,43 @@ async function packagedExtension(mode, savedQuantity) {
   } finally { await context.close(); }
 }
 
+
+async function packagedReview(){
+  const extension=path.dirname(extensionScript);
+  const context=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,args:['--disable-extensions-except='+extension,'--load-extension='+extension]});
+  try{
+    const source='https://raw.githack.com/roxy-catalog/roxy-catalog/fixture/index.html';
+    const list=origin+'/test-tenant/Production?company=Demo%20Company&page=9305';
+    const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
+    const base='chrome-extension://'+new URL(worker.url()).host+'/popup.html?review=';
+    await context.route('https://**/*',route=>{
+      const u=route.request().url();
+      if(u===source)return route.fulfill({contentType:'text/html',body:`<select id="customerSelect"><option>100139 · T&T SUPERMARKET</option></select><div><button id="bcPreviewBtn">Old Quote Preview</button></div><script>document.addEventListener('roxy-bc-extension-request',()=>document.dispatchEvent(new CustomEvent('roxy-bc-extension-response',{detail:{ok:true,customerNumber:'100139',shipToCode:'19630',lines:[{sku:'101001A',quantity:2,unit:'CS'},{sku:'105059A',quantity:1,unit:'CS'}]}})))</script>`});
+      if(u===list)return route.fulfill({contentType:'text/html',body:'<form aria-label="Sales Orders"><button type="button" role="menuitem" id="new" onclick="document.body.dataset.clicked=1">新建</button></form>'});
+      return route.abort();
+    });
+    const catalog=context.pages()[0];await catalog.goto(source);
+    const bc=await context.newPage();await bc.goto(list);
+    await catalog.bringToFront();
+    await catalog.locator('#roxyBcOneClick').waitFor();
+    await catalog.locator('#roxyBcOneClick').evaluate(b=>b.click());
+    assert.equal(context.pages().filter(p=>p.url().startsWith(base)).length,0,'untrusted synthetic clicks must not open review');
+    const opened=context.waitForEvent('page');
+    await catalog.locator('#roxyBcOneClick').click();
+    const review=await opened;
+    await review.waitForURL(u=>u.href.startsWith(base));
+    await review.getByText('101001A × 2 CS').waitFor();
+    await review.getByText('105059A × 1 CS').waitFor();
+    assert.equal(await review.locator('#kind').inputValue(),'create');
+    assert.equal(await review.locator('#first').isChecked(),false);
+    assert.equal(await review.locator('#start').isDisabled(),true);
+    assert.match(await review.locator('#reviewTarget').innerText(),/Demo Company/);
+    assert.equal(await review.locator('#shipToSelection').inputValue(),'19630');
+    assert.equal(await bc.locator('body').getAttribute('data-clicked'),null,'no New without confirmation');
+    console.log('PASS packaged Catalog launcher and trusted full cart review');
+  }finally{await context.close();}
+}
+
 (async () => {
   const browser = await chromium.launch();
   try {
@@ -416,6 +453,7 @@ async function packagedExtension(mode, savedQuantity) {
     }
 
   } finally { await browser.close(); }
+  await packagedReview();
   await packagedExtension('success', true);
   await packagedExtension('stale display', true);
   await packagedExtension('stale display', false);

@@ -11,8 +11,13 @@ const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' 
 const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
 const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
 
-function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules, customerLabel, savedExternalDocumentNo, customerBaseName, savedCustomerName, initialLocal } = {}) {
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules, customerLabel, savedExternalDocumentNo, customerBaseName, savedCustomerName, initialLocal, oneClick=false, otherBcUrl } = {}) {
   const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
+  const catalog={id:7,windowId:3,active:oneClick,url:'https://raw.githack.com/roxy-catalog/roxy-catalog/fixture/index.html'};
+  if(oneClick)tab.active=false;
+  let reviewPage, extraList;
+  const extra=otherBcUrl?{id:12,windowId:3,active:false,url:otherBcUrl}:null;
+  const allTabs=()=>[tab,...(oneClick?[catalog]:[]),...([reviewPage,extraList,extra].filter(Boolean))];
   const session = { cart: {
     ok: true, captureId: 'cart-1', customerNumber: '100139', customerLabel, shipToCode, lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
       { sku: '105059A', quantity: 3, unit: 'PK' }]
@@ -32,17 +37,20 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
   let started;
   const dispatched = new Promise(resolve => { started = resolve; });
   const storage = state => ({
-    async get(key) { return { [key]: structuredClone(state[key]) }; },
+    async get(key) { return Array.isArray(key)?Object.fromEntries(key.map(k=>[k,structuredClone(state[k])])):{ [key]: structuredClone(state[key]) }; },
     async set(data) { Object.assign(state, structuredClone(data)); }
   });
   const chrome = {
     runtime: { id: 'extension', getURL: id => 'chrome-extension://extension/' + id,
       onMessage: { addListener: fn => { onMessage = fn; } } },
     tabs: {
-      async query() { return [tab]; },
-      async get(id) { return id === tab.id ? tab : reader; },
+      async query(options={}) { return allTabs().filter(t=>!options.active||t.active); },
+      async get(id) { return allTabs().find(t=>t.id===id)||reader; },
+      async update(id,options){const target=allTabs().find(t=>t.id===id);if(options.active){allTabs().forEach(t=>t.active=t.id===id);onActivated?.({tabId:id,windowId:3});}return target;},
       async create(options) {
         opened.push(options);
+        if(options.url.startsWith('chrome-extension://')){allTabs().forEach(t=>t.active=false);reviewPage={...options,id:10,status:'complete'};return reviewPage;}
+        if(oneClick&&new URL(options.url).searchParams.get('page')==='9305'){extraList={...options,id:11,status:'complete'};return extraList;}
         reader = { ...options, id: 9, status: 'complete' };
         return reader;
       },
@@ -51,6 +59,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
       onRemoved: { addListener() {} }, onUpdated: { addListener() {} },
       sendMessage(id, message, target) {
         messages.push({ id, message, target });
+        if(message.type==='ROXY_CATALOG_CAPTURE')return Promise.resolve({...session.cart});
         if(message.type==='ROXY_CREATE_CLICK'){
           if(createScenario==='uncertain')return Promise.reject(Error('lost response'));
           tab.url=tab.url.replace('page=9305','page=42');
@@ -100,7 +109,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
       if (wait !== true) resolve(undefined);
     });
   }
-  return { send, tab, session, local, messages, opened, closed, dispatched, finish: result => complete(result),
+  return { send, tab, catalog, get reviewPage(){return reviewPage;}, session, local, messages, opened, closed, dispatched, finish: result => complete(result),
     activate: data => onActivated(data), focus: windowId => { focused = windowId === tab.windowId; focusChange(windowId); } };
 }
 
@@ -442,4 +451,51 @@ test('confirmed TAWA account 2750 requires ranch fields even with no captured cu
   const header=r.resolve({customerNumber:'2750'},{poNumber:'9909584630',storeNumber:'1035'},'create');
   assert.equal(header.externalDocumentNo,'9909584630 #1035');
   assert.equal(header.shipToCode,'1035');
+});
+
+const handoff=s=>s.send({type:'ROXY_CATALOG_HANDOFF'},{id:'extension',url:s.catalog.url,frameId:0,tab:s.catalog});
+const reviewSender=s=>({id:'extension',url:s.reviewPage.url,tab:s.reviewPage});
+const reviewRequest=s=>({type:'ROXY_REVIEW_START',confirmed:true,first:true,reviewId:s.session.oneClickReview.id,captureId:s.session.cart.captureId,customerKind:'tt',shipToSelection:'19630'});
+test('Catalog one-click opens only trusted review, confirms exact target, then creates all rows',async()=>{
+  const s=harness({oneClick:true,activeUrl:listUrl,customerLabel:'T&T SUPERMARKET',shipping:{mode:'alternate',code:'19630'},docDetails:createdDetails});
+  assert.equal((await handoff(s)).ok,true);
+  assert.equal(s.reviewPage.active,true);
+  assert.equal(s.session.oneClickReview.company,'Demo Company');
+  assert.deepEqual(s.messages.map(x=>x.message.type),['ROXY_CATALOG_CAPTURE']);
+  const request=reviewRequest(s);
+  assert.equal(await s.send(request,{id:'extension',url:s.catalog.url,tab:s.catalog}),undefined);
+  assert.equal((await s.send({...request,confirmed:false},reviewSender(s))).ok,false);
+  assert.equal((await s.send({...request,reviewId:'forged'},reviewSender(s))).ok,false);
+  assert.equal(s.messages.length,1);
+  assert.equal((await s.send(request,reviewSender(s))).ok,true);
+  await s.dispatched;
+  assert.equal(s.tab.active,true);
+  assert.equal(s.messages.filter(x=>x.message.type==='ROXY_CREATE_CLICK').length,1);
+  assert.equal(s.messages.find(x=>x.message.type==='ROXY_CREATE_SHIP_TO').message.code,'19630');
+  assert.equal(s.messages.find(x=>x.message.type==='ROXY_FILL_RUN').message.lines.length,2);
+  s.finish({ok:true,completed:2});await until(()=>receipt(s).state==='filled');
+});
+test('one-click rejects ambiguous company, stale cart or changed target without New',async()=>{
+  const cfg={oneClick:true,activeUrl:listUrl,customerLabel:'T&T SUPERMARKET',shipping:{mode:'alternate',code:'19630'},docDetails:createdDetails};
+  const many=harness({...cfg,otherBcUrl:listUrl.replace('Demo%20Company','Other%20Company')});
+  assert.equal((await handoff(many)).ok,false);
+  assert.equal(many.opened.length,0);
+  for(const change of ['cart','company','sender']){
+    const s=harness(cfg);assert.equal((await handoff(s)).ok,true);
+    const request=reviewRequest(s);
+    if(change==='cart')s.session.cart.captureId='new-cart';
+    if(change==='company')s.tab.url=s.tab.url.replace('Demo%20Company','Other%20Company');
+    const owner=reviewSender(s);if(change==='sender')owner.tab={...owner.tab,id:99};
+    assert.equal((await s.send(request,owner)).ok,false);
+    assert.equal(s.messages.filter(x=>x.message.type==='ROXY_CREATE_CLICK').length,0);
+  }
+});
+test('one-click opens an independent Sales Orders list when only a BC card is open',async()=>{
+  const s=harness({oneClick:true,activeUrl:url+'&company=Demo%20Company&bookmark=old&tenant=tenant1'});
+  assert.equal((await handoff(s)).ok,true);
+  assert.equal(s.opened[0].active,false);
+  assert.equal(s.opened[0].url,'https://businesscentral.dynamics.com/test-tenant/Production?company=Demo%20Company&tenant=tenant1&page=9305');
+  assert.equal(s.tab.url,url+'&company=Demo%20Company&bookmark=old&tenant=tenant1');
+  assert.equal(s.session.oneClickReview.targetTabId,11);
+  assert.equal(s.messages.length,1);
 });

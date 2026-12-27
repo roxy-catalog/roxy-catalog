@@ -12,6 +12,69 @@ function ordered(work) {
 }
 
 const extensionPopup = sender => sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('popup.html');
+const reviewUrl=id=>chrome.runtime.getURL('popup.html')+'?review='+id;
+const extensionReview=sender=>sender.id===chrome.runtime.id&&typeof sender.url==='string'&&sender.url.startsWith(chrome.runtime.getURL('popup.html')+'?review=');
+const extensionUI=sender=>extensionPopup(sender)||extensionReview(sender);
+function isCatalog(value){
+  try{const u=new URL(value);return (u.origin==='https://roxy-catalog.github.io'&&u.pathname.startsWith('/roxy-catalog/'))||(u.origin==='https://raw.githack.com'&&u.pathname.startsWith('/roxy-catalog/roxy-catalog/'));}
+  catch{return false;}
+}
+function bcScope(tab){
+  try{
+    const u=new URL(tab.url);
+    if(u.origin!=='https://businesscentral.dynamics.com'||!/\/Production\/?$/i.test(u.pathname)||!u.searchParams.get('company'))return null;
+    return {key:JSON.stringify([u.origin,u.pathname,u.searchParams.get('tenant')||'',u.searchParams.get('company')]),company:u.searchParams.get('company'),url:u};
+  }catch{return null;}
+}
+async function catalogReview(sender){
+  if(active||creation)throw Error('已有订单任务在执行。');
+  if(sender.id!==chrome.runtime.id||sender.frameId!==0||!sender.tab?.id||!isCatalog(sender.url))throw Error('来源不是 Catalog。');
+  const source=await chrome.tabs.get(sender.tab.id);
+  if(!source?.active||source.url!==sender.url||!isCatalog(source.url))throw Error('请在当前 Catalog 购物车点击下单。');
+  const result=await chrome.tabs.sendMessage(source.id,{type:'ROXY_CATALOG_CAPTURE'},{frameId:0});
+  if(!result?.ok)throw Error(result?.error||'购物车无法读取。');
+  normalize(result,false);
+  const tabs=await chrome.tabs.query({windowId:source.windowId});
+  const eligible=tabs.map(tab=>({tab,scope:bcScope(tab)})).filter(item=>item.scope);
+  const scopes=new Set(eligible.map(item=>item.scope.key));
+  if(scopes.size!==1)throw Error(scopes.size?'此窗口打开多个 BC 公司，请仅保留目标公司的 BC 标签页。':'请先在同一 Chrome 窗口登录目标公司的 Production Business Central。');
+  const selected=eligible.find(x=>x.scope.url.searchParams.get('page')==='9305')||eligible[0];
+  const scope=selected.scope;
+  let target=selected.tab;
+  if(scope.url.searchParams.get('page')!=='9305'){
+    // Only open a list, never navigate away from an existing order or click New.
+    const fields=scope.url.search.slice(1).split('&').filter(x=>/^(tenant|company)=/i.test(x));
+    const route=scope.url.origin+scope.url.pathname+'?'+fields.concat('page=9305').join('&');
+    target=await chrome.tabs.create({windowId:source.windowId,url:route,active:false});
+  }
+  if(!(await chrome.tabs.get(source.id))?.active)throw Error('Catalog 已离开前台，请重新点击。');
+  const captureId=crypto.randomUUID(), reviewId=crypto.randomUUID();
+  const review={id:reviewId,captureId,sourceTabId:source.id,targetTabId:target.id,windowId:source.windowId,scope:scope.key,company:scope.company,createdAt:Date.now()};
+  const cart={...result,captureId};
+  await chrome.storage.session.set({cart,oneClickReview:review});
+  const page=await chrome.tabs.create({windowId:source.windowId,url:reviewUrl(reviewId),active:true});
+  await chrome.storage.session.set({oneClickReview:{...review,reviewTabId:page.id}});
+  return {ok:true};
+}
+async function reviewCreation(message,sender){
+  const {oneClickReview:review,cart}=await chrome.storage.session.get(['oneClickReview','cart']);
+  if(!review||sender.url!==reviewUrl(review.id)||sender.tab?.id!==review.reviewTabId||sender.tab.windowId!==review.windowId||message.reviewId!==review.id||message.captureId!==review.captureId||cart?.captureId!==review.captureId||Date.now()-review.createdAt>30*60*1000)
+    throw Error('确认页已过期或购物车已改变，请从 Catalog 重新打开。');
+  const page=await chrome.tabs.get(review.reviewTabId);
+  if(!page?.active||page.url!==reviewUrl(review.id))throw Error('请在确认页直接点击创建。');
+  const target=await chrome.tabs.get(review.targetTabId);
+  if(!target||target.windowId!==review.windowId||bcScope(target)?.key!==review.scope||new URL(target.url).searchParams.get('page')!=='9305')
+    throw Error('BC 目标公司或订单列表已变化，请从 Catalog 重新打开。');
+  // The trusted review page authorizes all rows; the web page never receives a write command.
+  return prepareCreation({...message,first:false},target,async()=>{
+    const fresh=await chrome.tabs.get(review.reviewTabId);
+    if(!fresh?.active||fresh.url!==reviewUrl(review.id))throw Error('确认页已离开前台。');
+    const switched=await chrome.tabs.update(target.id,{active:true});
+    if(!switched?.active||switched.url!==target.url||bcScope(switched)?.key!==review.scope)throw Error('BC 目标已改变，停止。');
+    const [current]=await chrome.tabs.query({active:true,windowId:review.windowId});
+    if(current?.id!==target.id||!(await chrome.windows.get(review.windowId)).focused)throw Error('BC 未在前台，停止。');
+  });
+}
 const sameDocument = sender => active && sender.tab?.id === active.tabId && sender.documentId === active.documentId;
 const runMessages = new Set(['ROXY_FILL_GATE', 'ROXY_FILL_PROGRESS', 'ROXY_FILL_VERIFY_SAVED']);
 
@@ -269,7 +332,7 @@ async function creationGate(run, page) {
   const tab = await chrome.tabs.get(run.tabId);
   const u = new URL(tab.url);
   if (creation !== run || run.cancelled || !tab.active || u.origin !== run.origin ||
-      u.pathname !== run.path || u.searchParams.get('company') !== run.company ||
+      u.pathname !== run.path || u.searchParams.get('company') !== run.company || (u.searchParams.get('tenant')||'')!==run.tenant ||
       !['9305','42'].includes(u.searchParams.get('page')) ||
       (page && u.searchParams.get('page') !== page)) throw Error(run.reason || '订单页面身份已改变。');
   return (await chrome.windows.get(run.windowId)).focused;
@@ -278,7 +341,7 @@ async function creationReport(run, patch) {
   run.report = {...run.report,...patch};
   await chrome.storage.session.set({ creationReport: run.report });
 }
-async function prepareCreation(message) {
+async function prepareCreation(message, selectedTab, activateTarget) {
   if (active || creation) throw Error('已有任务在执行。');
   if (message.confirmed !== true) throw Error('请先确认新建订单和送货地址。');
   const {cart} = await chrome.storage.session.get('cart');
@@ -288,17 +351,18 @@ async function prepareCreation(message) {
   const {shipToCode,externalDocumentNo}=header;
   if ((await chrome.storage.local.get('pendingCreation')).pendingCreation) throw Error('上一次创建结果待核对，禁止再次新建。');
   if ((await chrome.storage.local.get('lastCreatedCaptureId')).lastCreatedCaptureId === cart.captureId) throw Error('此购物车已创建订单，禁止重复创建。');
-  const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+  const tab = selectedTab || (await chrome.tabs.query({active:true,currentWindow:true}))[0];
   const u = new URL(tab?.url || 'about:blank');
-  if (!tab?.active || u.origin !== 'https://businesscentral.dynamics.com' || !/\/Production\/?$/i.test(u.pathname) ||
+  if (!tab || (!selectedTab&&!tab.active) || u.origin !== 'https://businesscentral.dynamics.com' || !/\/Production\/?$/i.test(u.pathname) ||
       u.searchParams.get('page') !== '9305' || !u.searchParams.get('company')) throw Error('请打开 Production 的 Sales Orders 列表。');
   const identity=await receiptIdentity(u,cart,header,message);
   const prior=(await receiptTable())[identity.key];
   const repeatReceiptId=message.repeatReceiptId||'';
   if(prior&&(identity.kind!=='cart'||prior.state!=='filled'||!prior.number||prior.id!==repeatReceiptId))throw duplicateReceiptError(prior,identity);
   if(!prior&&repeatReceiptId)throw Error('先前购物车记录已改变，请重新确认。');
+  if(activateTarget)await activateTarget();
   const run = {id:crypto.randomUUID(),receiptKey:identity.key,receiptKind:identity.kind,receiptId:crypto.randomUUID(),repeatReceiptId,tabId:tab.id,windowId:tab.windowId,origin:u.origin,path:u.pathname,
-    company:u.searchParams.get('company'),customer:cart.customerNumber,shipToCode,externalDocumentNo,customerKind:header.kind,poNumber:message.poNumber||'',storeNumber:message.storeNumber||'',crvRevision:crv.revision,captureId:cart.captureId,first:message.first === true,waiting:true};
+    company:u.searchParams.get('company'),tenant:u.searchParams.get('tenant')||'',customer:cart.customerNumber,shipToCode,externalDocumentNo,customerKind:header.kind,poNumber:message.poNumber||'',storeNumber:message.storeNumber||'',crvRevision:crv.revision,captureId:cart.captureId,first:message.first === true,waiting:true};
   creation=run;
   try { await creationReport(run,{state:'running',stage:'等待 BC 回到前台',customer:run.customer}); }
   catch(e){ creation=undefined; throw e; }
@@ -342,7 +406,13 @@ async function launchCreation(run) {
     for(let i=0; i<25 && !await creationGate(run,'9305'); i++) await pause(100);
     if(!await creationGate(run,'9305')) throw Error('BC 未回到前台。');
     run.waiting=false;
-    const list=(await creationFrames(run)).filter(f=>f.documentId && f.result?.listReady);
+    let list=[];
+    for(let i=0;i<40;i++){
+      if(!await creationGate(run,'9305'))throw Error('BC 未在前台。');
+      list=(await creationFrames(run).catch(()=>[])).filter(f=>f.documentId && f.result?.listReady);
+      if(list.length)break;
+      await pause(250);
+    }
     if(list.length!==1) throw Error('没有唯一的 Sales Orders 新建按钮。');
     run.documentId=list[0].documentId;
     if(!await creationGate(run,'9305')) throw Error('BC 未在前台。');
@@ -451,11 +521,17 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const type = message?.type;
+  if(type==='ROXY_CATALOG_HANDOFF'&&sender.id===chrome.runtime.id&&isCatalog(sender.url)){
+    ordered(()=>catalogReview(sender)).then(respond,e=>respond({ok:false,error:e.message}));return true;
+  }
+  if(type==='ROXY_REVIEW_START'&&extensionReview(sender)){
+    ordered(()=>reviewCreation(message,sender)).then(run=>{respond({ok:true,needsFocus:true});launchCreation(run).catch(console.error);},e=>respond({ok:false,error:e.message,repeat:e.repeat}));return true;
+  }
   if(extensionPopup(sender)&&type==='ROXY_CREATE_START'){
     ordered(()=>prepareCreation(message)).then(run=>{respond({ok:true,needsFocus:true});launchCreation(run).catch(console.error);},e=>respond({ok:false,error:e.message,repeat:e.repeat}));
     return true;
   }
-  if(extensionPopup(sender)&&type==='ROXY_CREATE_UNLOCK'){
+  if(extensionUI(sender)&&type==='ROXY_CREATE_UNLOCK'){
     ordered(async()=>{
       if(active||creation||message.confirmed!==true)throw Error('请先停止任务并人工核对 BC。');
       const {pendingCreation}=await chrome.storage.local.get('pendingCreation');
@@ -481,7 +557,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }, error => respond({ ok: false, error: error.message }));
     return true;
   }
-  if (extensionPopup(sender) && type === 'ROXY_FILL_STATUS') {
+  if (extensionUI(sender) && type === 'ROXY_FILL_STATUS') {
     ordered(async () => {
       const {creationReport:report}=await chrome.storage.session.get('creationReport');
       if(!creation&&report?.state==='running')await chrome.storage.session.set({creationReport:{...report,state:'failed',error:'扩展进程已中断；请核对是否已有订单。'}});
@@ -494,7 +570,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }).then(() => respond({ ok: true }), () => respond({ ok: false }));
     return true;
   }
-  if (extensionPopup(sender) && type === 'ROXY_FILL_STOP') {
+  if (extensionUI(sender) && type === 'ROXY_FILL_STOP') {
     cancelCreation('用户停止。');
     cancel('用户停止。');
     respond({ ok: true });
