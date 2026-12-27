@@ -196,10 +196,10 @@ function quoteViewUrl(value) {
   return url.origin + url.pathname + '?' + fields.concat('mode=View').join('&');
 }
 
-async function verifySavedLine(run, sku) {
+async function verifySavedLine(run, sku, recovery=false) {
   const line = run.lines.find(entry => entry.sku === sku);
   const viewUrl = quoteViewUrl(run.url);
-  if (!line || !run.touched.has(sku) || !viewUrl || !await foreground(run)) return { state: 'unavailable' };
+  if (!line || (!recovery && !run.touched.has(sku)) || !viewUrl || !await foreground(run)) return { state: 'unavailable' };
   const view = await chrome.tabs.create({ url: viewUrl, windowId: run.windowId, active: false });
   let lastState = 'unavailable';
   try {
@@ -218,6 +218,12 @@ async function verifySavedLine(run, sku) {
         } catch { /* BC iframe may still be loading. */ }
         const candidates = frames.filter(frame => frame.result?.ready && frame.documentId);
         if (candidates.length === 1) {
+          if(recovery){
+            const state=candidates[0].result;
+            if(!state.completeSnapshot || !state.savedLines?.length){await pause(250);continue;}
+            const prefix=run.lines.slice(0,run.target.skip).map(l=>l.sku);
+            resumePrefix(run.lines,state,prefix);
+          }
           let receipt;
           try {
             receipt = await chrome.tabs.sendMessage(view.id, {
@@ -227,11 +233,7 @@ async function verifySavedLine(run, sku) {
             }, { documentId: candidates[0].documentId });
           } catch { /* BC may replace the iframe during initialization. */ }
           if (receipt?.state === 'verified' || receipt?.state === 'mismatch' ||
-              receipt?.state === 'duplicate' || receipt?.state === 'order_not_open' ||
-              receipt?.state === 'customer_unverified' ||
-              receipt?.state === 'ship_to_unverified' ||
-              receipt?.state === 'external_doc_unverified' ||
-              receipt?.state === 'customer_name_unverified') return receipt;
+              receipt?.state === 'duplicate' || attempt===59) return receipt;
           lastState = receipt?.state || 'unavailable';
         } else if (candidates.length > 1) {
           return { state: 'ambiguous_frames' };
@@ -249,6 +251,12 @@ async function verifySavedLine(run, sku) {
 async function launch(run) {
   try {
     await waitForForeground(run);
+    if(run.target.skip){
+      for(const line of run.lines.slice(0,run.target.skip)){
+        const saved=await verifySavedLine(run,line.sku,true);
+        if(saved.state!=='verified')throw Error(line.sku+' 未通过独立只读回查，未续填。');
+      }
+    }
     run.waitingForFocus = false;
     const result = await chrome.tabs.sendMessage(run.tabId, {
       type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: run.customer, shipToCode: run.shipToCode, externalDocumentNo:run.externalDocumentNo, expectedCustomerName:run.expectedCustomerName, target: run.target
@@ -257,6 +265,17 @@ async function launch(run) {
   } catch (error) {
     await ordered(() => finish(run, { ok: false, code: 'stopped', error: run.reason || error.message }));
   }
+}
+
+function resumePrefix(lines,state,attempts) {
+  const rows=state.savedLines;
+  if(!state.completeSnapshot || !rows?.length || rows.length>=lines.length || rows.length!==attempts.length ||
+     rows.some((r,i)=>{
+       const l=lines[i];
+       return l.type || !attempts.includes(l.sku) || r.type!=='ITEM' || r.sku!==l.sku ||
+         r.unit!==l.unit || r.quantity!==l.quantity || r.project!==(l.project||'');
+     })) throw Error('订单行与本机尝试记录或购物车顺序不符，或没有剩余行。请刷新并核对完整 Lines，未续填。');
+  return rows.length;
 }
 
 async function prepare(message) {
@@ -283,7 +302,13 @@ async function prepare(message) {
   const attemptPrefix = target.kind === 'order' ? JSON.stringify([u.origin,u.pathname,u.searchParams.get('company'),target.number])+':' : '';
   const attemptedSkus = (await chrome.storage.local.get(attemptStorage))[attemptStorage] || [];
   const blocked = lines.find(line => attemptedSkus.includes(attemptPrefix + line.sku));
-  if (blocked) throw Error('SKU ' + blocked.sku + ' 之前已尝试。请在 BC 核对该行，扩展不会重写或补单。');
+  const resume=message.resume===true;
+  if(resume){
+    const receipt=identity && (await receiptTable())[identity.key];
+    if(identity?.kind!=='cart'||!receipt?.id||receipt.number!==target.number||!['created','review'].includes(receipt.state)||!quoteViewUrl(tab.url))
+      throw Error('仅可续填本机记录中同一购物车的未完成无 PO 订单。');
+  }
+  if (!resume && blocked) throw Error('SKU ' + blocked.sku + ' 之前已尝试。请在 BC 核对该行，扩展不会重写或补单。');
   // All frames are inspected read-only. The selected document ID is never replaced mid-run.
   const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['fill.js'] });
   const candidates = frames.filter(frame => frame.result?.ready && frame.documentId);
@@ -293,7 +318,7 @@ async function prepare(message) {
   const result = candidates[0].result;
   if(lines.some(l=>l.project)&&!result.projectReadable)throw Error('BC Lines 缺少唯一的 Project Code 列；未写入商品或 CRV。');
   if (target.kind === 'order' && (result.documentKind !== 'order' || result.documentNumber !== target.number ||
-        result.orderStatus !== 'open' || result.emptyOrder !== true || !result.customerReadable)) {
+        result.orderStatus !== 'open' || (!resume && result.emptyOrder !== true) || !result.customerReadable)) {
     throw Error('仅允许已核对单号、Open 状态、已选择客户的新空白 Sales Order。未写入任何数据。');
   }
   if (target.kind === 'quote' && result.documentKind && result.documentKind !== 'quote') throw Error('目标不是已授权报价单。');
@@ -311,6 +336,14 @@ async function prepare(message) {
   const shipping = result.shipping;
   if (shipToCode.trim() && (shipping?.mode !== 'alternate' || String(shipping?.code || '').trim().toUpperCase() !== shipToCode.trim().toUpperCase())) {
     throw Error('BC Ship-to 与购物车不匹配。请先在 BC 选择对应 Alternate Shipping Address，再开始填写。扩展未改动地址。');
+  }
+  if(resume){
+    if(!shipToCode && shipping?.mode!=='default')throw Error('无法确认默认送货地址。');
+    const attempts=attemptedSkus.filter(k=>k.startsWith(attemptPrefix)).map(k=>k.slice(attemptPrefix.length));
+    target.skip=resumePrefix(lines,result,attempts);
+    const token=JSON.stringify([tab.id,tab.url,candidates[0].documentId,cart.captureId,identity.key,header,lines,target.skip]);
+    if(!message.token)return {preview:{token,skip:lines.slice(0,target.skip),remaining:lines.slice(target.skip)}};
+    if(token!==message.token)throw Error('核对后订单或购物车已变化，请重新确认。');
   }
   active = { id: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId, url: tab.url,
     documentId: candidates[0].documentId, target, attemptStorage, attemptPrefix, lines, crvPlan:crv.plan, customer: cart.customerNumber, shipToCode, externalDocumentNo, expectedCustomerName, receiptKey:identity?.key, receiptKind:identity?.kind, allCount:identity?identity.allCount+lines.length-products.length:undefined, touched: new Set(), cancelled: false, waitingForFocus: true };
@@ -564,7 +597,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       const found=frames.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order');
       if(found.length!==1)throw Error('无法唯一识别 Sales Order 和 Lines。');
       const state=found[0].result;
-      if(!/^S\d{5,15}$/.test(message.orderNumber||'')||state.documentNumber!==message.orderNumber)
+      if(!/^S[0-9]{5,15}$/.test(message.orderNumber||'')||state.documentNumber!==message.orderNumber)
         throw Error('BC 当前订单编号与插件输入的订单编号不一致，停止核对。');
       if(state.orderStatus!=='open'||state.customerNumber!==cart.customerNumber)throw Error('订单不是 Open 或客户编号不匹配。');
       if(!Array.isArray(state.savedLines)||state.savedLines.length>=100)throw Error('商品行可能被截断，停止核对。');
@@ -585,7 +618,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       // the saved order lacks the item. Never authorize a write from this probe.
       const nonItem=state.savedLines.filter(row=>row.type!=='ITEM');
       if(nonItem.length)conflicts.push('订单含其他类型行，须核对 CRV / G/L Account：'+nonItem.map(row=>row.sku).join('、'));
-      return {ok:true,number:state.documentNumber,matched,missing,conflicts,unclassified:[],
+      return {ok:true,number:state.documentNumber,matched,missing,conflicts,unclassified:(await verifiedCrvPlan(expected,message)).plan.missing,
         partial:true,readOnly:true,observedRows:state.savedLines.length};
     }).then(respond,e=>respond({ok:false,error:e.message}));return true;
   }
@@ -619,7 +652,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     creationGate(creation,message.page).then(ok=>respond({ok}),()=>respond({ok:false}));return true;
   }
   if (extensionPopup(sender) && type === 'ROXY_FILL_START') {
-    ordered(() => prepare(message)).then(({ run, needsFocus }) => {
+    ordered(() => prepare(message)).then(({ run, needsFocus, preview }) => {
+      if(preview)return respond({ok:true,preview});
       respond({ ok: true, needsFocus });
       launch(run).catch(console.error);
     }, error => respond({ ok: false, error: error.message }));

@@ -23,7 +23,7 @@
   </style>
 </head>
 <body>
-  <h1>Roxy → BC 订单助手</h1>
+  <h1>Roxy → BC 订单助手 v0.3.7</h1>
   <p id="reviewTarget" hidden role="status"></p>
   <button id="capture">读取 Catalog 购物车</button>
   <p id="cartSummary" aria-live="polite"></p>
@@ -37,7 +37,7 @@
   </details>
   <p id="crvPreview" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
   <button id="crvCopy" hidden>复制当前购物车 CRV 预览</button>
-  <label>单据类型 <select id="kind"><option value="quote">Sales Quote（测试）</option><option value="order">Sales Order（新空白订单）</option><option value="create">Sales Order（自动新建）</option></select></label>
+  <label>单据类型 <select id="kind"><option selected value="create">Sales Order（自动新建）</option><option value="quote">Sales Quote（测试）</option><option value="order">Sales Order（新空白订单）</option><option value="resume">续填中断的订单（无 PO）</option></select></label>
   <div id="headerPanel" hidden>
     <label>客户规则 <select id="customerKind"><option value="ordinary">普通客户</option><option value="tt">T&amp;T（最终门店）</option><option value="ranch">大华 / TAWA（PO #门店号）</option></select></label>
     <select id="ttStores" aria-label="T&amp;T 门店和部门" hidden style="width:100%"></select>

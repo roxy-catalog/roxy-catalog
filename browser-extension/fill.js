@@ -193,11 +193,15 @@
       shipping: shipping(scope),
       // Read-only snapshot for recovery diagnostics. Never include prices or
       // unrelated order fields; only the line identity needed to detect duplicates.
+      completeSnapshot: Boolean(context && rows.length<100 &&
+        (!context.grid.hasAttribute('aria-rowcount') ||
+         [rows.length, rows.length + shown(context.grid, '[role="row"]').filter(r=>r.querySelector('[role="columnheader"]') && !rows.includes(r)).length].includes(Number(context.grid.getAttribute('aria-rowcount')))) &&
+        !context.grid.querySelector('[aria-busy="true"]')),
       savedLines: context ? rows.filter(row => !blank(context,row)).map(row => {
         const data=readRow(context,row);
         return { type:key(data.type), sku:key(data.item), quantity:numericQuantity(data.quantity),
           unit:key(data.unit), project:key(data.project) };
-      }).filter(line => line.sku).slice(0,100) : [],
+      }).slice(0,100) : [],
       childIframeCount: document.querySelectorAll('iframe').length,
       readOnly: true
     };
@@ -214,8 +218,8 @@
     if (!context) return { state: 'unavailable' };
     if (target.kind === 'order' && orderStatus(scope) !== 'open') return {state:'order_not_open'};
     if (customer(scope) !== expectedCustomer) return { state: 'customer_unverified' };
-    if (!shippingMatches(scope, expectedShipTo)) return { state: 'ship_to_unverified' };
-    if(expectedExternalDoc&&exactHeader(scope,'External Document No.')!==expectedExternalDoc)return {state:'external_doc_unverified'};
+    if ((target.skip && !expectedShipTo && shipping(scope).mode!=='default') || !shippingMatches(scope, expectedShipTo)) return { state: 'ship_to_unverified' };
+    if((expectedExternalDoc||target.skip)&&exactHeader(scope,'External Document No.')!==expectedExternalDoc)return {state:'external_doc_unverified'};
     if(expectedCustomerName&&exactHeader(scope,'Customer Name')!==expectedCustomerName)return {state:'customer_name_unverified'};
     const rows = dataRows(context.grid).filter(row => {const data=readRow(context,row);return key(data.item)===key(lineNumber(line))&&key(data.type)===lineType(line);});
     if (rows.length > 1) return { state: 'duplicate' };
@@ -339,8 +343,8 @@
         findGrid(scope)?.table !== context.table) throw problem('frame_changed', '报价单或 Lines 网格已变更。');
       if (target.kind === 'order' && (orderStatus(scope) !== 'open' || customer(scope) !== cartCustomer)) throw problem('order_header_changed','订单必须保持 Open 状态并匹配购物车客户。');
       if(expectedCustomerName&&exactHeader(scope,'Customer Name')!==expectedCustomerName)throw problem('customer_name_mismatch','Customer Name 门店后缀已变化。');
-      if(expectedExternalDoc&&exactHeader(scope,'External Document No.')!==expectedExternalDoc)throw problem('external_doc_mismatch','External Document No. 已变化。');
-      if (!shippingMatches(scope, expectedShipTo)) throw problem('ship_to_mismatch', '报价单 Ship-to 与购物车不匹配；未自动更改地址。');
+      if((expectedExternalDoc||target.skip)&&exactHeader(scope,'External Document No.')!==expectedExternalDoc)throw problem('external_doc_mismatch','External Document No. 已变化。');
+      if ((target.skip && !expectedShipTo && shipping(scope).mode!=='default') || !shippingMatches(scope, expectedShipTo)) throw problem('ship_to_mismatch', '报价单 Ship-to 与购物车不匹配；未自动更改地址。');
       if (shown(document, '[role="dialog"],[role="alertdialog"]').some(node => !node.contains(context.grid))) {
         throw problem('bc_dialog', 'BC 打开了对话框，需人工核对。');
       }
@@ -439,13 +443,26 @@
       if(lines.some(l=>l.project)&&!context.fields.project)throw problem('project_column_missing','无法识别唯一 Project Code 列。');
       if(lines.some(l=>(l.type&&l.type!=='G/L Account')||(l.type==='G/L Account'&&(target.kind!=='order'||!glAccounts.has(l.number)||l.sku!=='GL:'+l.number||l.unit!=='CS'||l.project!=='CRV-GL'))||(l.project&&l.project!=='CRV-GL')))throw problem('crv_invalid','CRV 行或项目代码无效。');
       if (customer(scope) !== cartCustomer) throw problem('customer_mismatch', '报价单客户编号与购物车不匹配，或无法安全读取。');
-      if (target.kind === 'order' && !dataRows(context.grid).every(row => blank(context,row))) throw problem('order_not_empty','测试模式只允许填写新空白订单。');
+      if (!target.skip && target.kind === 'order' && !dataRows(context.grid).every(row => blank(context,row))) throw problem('order_not_empty','测试模式只允许填写新空白订单。');
       // Never rely on an order-wide empty flag alone: a virtualized BC grid
       // can conceal existing rows. Keep a per-SKU duplicate guard before writes.
-      const duplicates = lines.filter(line => rowsFor(line.sku).length);
+      function checkPrefix(){
+        if(!target.skip)return;
+        const state=inspect();
+        if(!state.completeSnapshot || state.savedLines.length!==completed ||
+          lines.slice(0,completed).some((l,i)=>state.savedLines[i].sku!==lineNumber(l) ||
+            state.savedLines[i].project!==(l.project||'') ||
+            readSavedLine(l,cartCustomer,expectedShipTo,target,expectedExternalDoc,expectedCustomerName).state!=='verified'))
+          throw problem('resume_changed','已核对商品行发生变化或不可读，停止续填。');
+      }
+      completed=target.skip||0;
+      checkPrefix();
+      const remaining=lines.slice(completed);
+      const duplicates = remaining.filter(line => rowsFor(line.sku).length);
       if (duplicates.length) throw problem('existing_item', '报价单已出现购物车 SKU ' + duplicates[0].sku + '，为防重复已停止。');
 
-      for (const line of lines) {
+      for (const line of remaining) {
+        checkPrefix();
         current = line.sku;
         const intendedType=lineType(line),pickerField=intendedType==='G/L ACCOUNT'?'account':'item';
         stage = 'empty_row';
@@ -603,7 +620,7 @@
             check(found);
             const rows = dataRows(context.grid);
             const next = rows.slice(rows.indexOf(found) + 1).find(candidate => blank(context, candidate));
-            if (next) beginEditor(next, 'type');
+            if (next) beginEditor(next, 'item');
             if (document.activeElement === input) input.blur();
           }, current);
 
@@ -634,6 +651,13 @@
           if (receipt?.state !== 'verified') {
             throw problem('readback_unverified', '独立只读视图未能唯一核对已保存行。请先在 BC 查看，勿重填。');
           }
+        }
+        if(target.skip && stage!=="readback"){
+          stage="readback";
+          await report({stage,completed,sku:current});
+          const receipt=await readBack(current);
+          check();
+          if(receipt?.state!=="verified")throw problem("readback_unverified","续填行未通过独立回查，已停止。");
         }
         completed += 1;
         await report({ stage: 'verified', completed, sku: current });

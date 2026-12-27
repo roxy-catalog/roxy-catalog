@@ -102,7 +102,7 @@ async function render() {
     row.textContent = line.sku + ' × ' + line.quantity + ' ' + line.unit;
     preview.append(row);
   }
-  const order = kind.value === 'order', create=kind.value==='create';
+  const order = ['order','resume'].includes(kind.value), create=kind.value==='create';
   headerPanel.hidden=!(order||create);
   const inferred=roxyOrderRules.classify(cart?.customerLabel,cart?.customerNumber);
   customerKind.disabled=running||inferred!=='ordinary';
@@ -116,10 +116,12 @@ async function render() {
   catch(e){headerError=e.message;}
   headerPreview.textContent=headerError||(!header?'':['Ship-to：'+(header.shipToCode||'默认/现有地址'),header.externalDocumentNo?'External Document No.：'+header.externalDocumentNo:'',header.kind==='ranch'?'Customer Name：TAWA SUPERMARKET, INC.'+header.storeNumber:'',customerKind.value==='tt'?'ROBBEN 是承运方，不能代替最终门店 Ship-to。':''].filter(Boolean).join('\n'));
   shipToSelection.disabled=ttStores.disabled=poNumber.disabled=storeNumber.disabled=running;
+  document.getElementById('reconcile').hidden=!order;
+  document.getElementById('reconcileOutput').hidden=!order;
   orderLabel.hidden = !order;
   documentTarget.textContent = create ? ('新 Sales Order（'+(header?.shipToCode?'Ship-to: '+header.shipToCode:'默认送货地址')+'）') : order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
   kind.disabled = orderNumber.disabled = running;
-  start.textContent=create?'创建订单并填写':'开始自动填写';
+  start.textContent=kind.value==='resume'?'核对并预览续填':create?'创建订单并填写':'开始自动填写';
   start.disabled = !validReview || pending || running || dirty || !!crvError || !!headerError || !captureId || !confirmWrite.checked || (create && pendingCreation) || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
   stop.hidden = !running;
   const report = fillReport;
@@ -140,8 +142,14 @@ start.onclick = async () => {
   if (pending || !confirmWrite.checked) return;
   pending = true;
   try {
-    const request = { type: reviewMode?'ROXY_REVIEW_START':kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START',reviewId, confirmed: true, captureId, kind:kind.value, orderNumber:orderNumber.value, crvRevision, customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:'' };
+    const request = { type: reviewMode?'ROXY_REVIEW_START':kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START',reviewId, confirmed: true, captureId, kind:kind.value==='resume'?'order':kind.value,resume:kind.value==='resume', orderNumber:orderNumber.value, crvRevision, customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:'' };
     let response=await chrome.runtime.sendMessage(request);
+    if(response?.preview){
+      const {token,skip,remaining}=response.preview;
+      const list=rows=>rows.map(l=>l.sku+' × '+l.quantity+' '+l.unit).join('、');
+      if(!window.confirm(request.orderNumber+'\n跳过已核对行：'+list(skip)+'\n仅续填：'+list(remaining)+'\n请确认已刷新 BC、清除筛选且全部订单行可见。确认继续？'))return;
+      response=await chrome.runtime.sendMessage({...request,token});
+    }
     if(!response?.ok&&['ROXY_CREATE_START','ROXY_REVIEW_START'].includes(request.type)&&response?.repeat&&window.confirm('同样商品的上一张无 PO 订单 '+response.repeat.number+' 已完成商品填写。只有确实要创建独立的新订单才继续。确认新建另一张相同订单？')){
       response=await chrome.runtime.sendMessage({...request,repeatReceiptId:response.repeat.id});
     }
@@ -197,7 +205,7 @@ document.getElementById('reconcile').onclick=async()=>{
   const output=document.getElementById('reconcileOutput');
   output.textContent='正在只读核对 BC 商品行…';
   try {
-    const result=await chrome.runtime.sendMessage({type:'ROXY_ORDER_RECONCILE',orderNumber:orderNumber.value.trim().toUpperCase()});
+    const result=await chrome.runtime.sendMessage({type:'ROXY_ORDER_RECONCILE',crvRevision,orderNumber:orderNumber.value.trim().toUpperCase()});
     if(!result?.ok)throw Error(result?.error||'只读核对失败');
     output.textContent='订单 '+result.number+' · 仅核对，不写入\n'+
       '已匹配：'+(result.matched.join('、')||'无')+'\n'+
