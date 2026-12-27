@@ -44,6 +44,62 @@ async function verifiedCrvPlan(lines, message) {
   if(plan.errors.length)throw Error(plan.errors.join('；'));
   return {revision,plan};
 }
+
+const receiptStorage='orderReceiptsV1';
+// A hash avoids retaining the full cart or PO in the receipt index. Customer and
+// company scope, not captureId, define duplicate identity.
+async function receiptIdentity(url,cart,header,message) {
+  const po=String(message.poNumber||'').trim().toUpperCase();
+  const scope=[url.origin,url.pathname,url.searchParams.get('tenant')||'',String(url.searchParams.get('company')||'').toUpperCase(),cart.customerNumber.toUpperCase()];
+  const allLines=normalize(cart,false);
+  const signature=po?['po',...scope,po]:['cart',...scope,header.shipToCode.toUpperCase(),allLines.map(l=>[l.sku,l.unit,l.quantity]).sort((a,b)=>a[0].localeCompare(b[0]))];
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(signature)));
+  return {key:Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join(''),kind:po?'po':'cart',allCount:allLines.length};
+}
+async function receiptTable(){
+  const data=(await chrome.storage.local.get(receiptStorage))[receiptStorage];
+  if(data!==undefined&&(data===null||typeof data!=='object'||Array.isArray(data)))throw Error('本机防重记录异常；停止创建，请先核对。');
+  return data||{};
+}
+function duplicateReceiptError(record,identity){
+  const detail=record.number?'已有订单 '+record.number:'此前已尝试创建，单号待核对';
+  const error=Error((identity.kind==='po'?'该客户的 PO 已处理：':'相同购物车已经处理：')+detail+'。不要重复新建，请在 BC 核对原订单。');
+  if(identity.kind==='cart'&&record.state==='filled'&&record.number&&record.id){
+    // Only a known, completed prior ordinary cart can be intentionally repeated.
+    // Never offer this for POs, incomplete fills, or uncertain creation.
+    error.repeat={id:record.id,number:record.number};
+  }
+  return error;
+}
+async function saveReceipt(run,patch,extra={}){
+  const table=await receiptTable(), old=table[run.receiptKey];
+  if(!old||old.id!==run.receiptId)throw Error('本机防重记录已变化；停止。');
+  const record={...old,...patch};
+  table[run.receiptKey]=record;
+  await chrome.storage.local.set({[receiptStorage]:table,...extra});
+}
+async function reserveReceipt(run,existingNumber){
+  const table=await receiptTable(), old=table[run.receiptKey];
+  if(existingNumber){
+    if(old?.number&&old.number!==existingNumber)throw duplicateReceiptError(old,{kind:run.receiptKind});
+    // An existing order was explicitly selected by the user. Record its identity
+    // only after preflight matched the actual customer, PO and requested address.
+    const id=old?.id||crypto.randomUUID();
+    run.receiptId=id;
+    table[run.receiptKey]={...old,id,kind:run.receiptKind,number:existingNumber,state:old?.state==='filled'?'filled':'created',createdAt:old?.createdAt||Date.now()};
+    await chrome.storage.local.set({[receiptStorage]:table});
+    return;
+  }
+  if(old){
+    if(run.receiptKind!=='cart'||old.state!=='filled'||!old.number||old.id!==run.repeatReceiptId)throw duplicateReceiptError(old,{kind:run.receiptKind});
+  }else if(run.repeatReceiptId)throw Error('先前购物车记录已改变。请重新核对。');
+  const pending={id:run.id,customer:run.customer,company:run.company,shipToCode:run.shipToCode,captureId:run.captureId,receiptKey:run.receiptKey,receiptId:run.receiptId};
+  table[run.receiptKey]={id:run.receiptId,kind:run.receiptKind,state:'pending',createdAt:Date.now(),...(old?.number?{previousNumber:old.number}:{})};
+  // This single storage update precedes New: a lost response or worker restart
+  // keeps BOTH the general unresolved lock and the stable PO/cart identity.
+  await chrome.storage.local.set({[receiptStorage]:table,pendingCreation:pending});
+}
+
 async function saveReport(patch) {
   active.report = { ...active.report, ...patch };
   await chrome.storage.session.set({ fillReport: active.report });
@@ -141,6 +197,11 @@ async function prepare(message) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!authorizedTab(tab,target)) throw Error('请打开已确认的 Production ' + target.number + ' 单据。');
   const u = new URL(tab.url);
+  const identity=target.kind==='order'?await receiptIdentity(u,cart,header,message):null;
+  if(identity){
+    const old=(await receiptTable())[identity.key];
+    if(old?.number&&old.number!==target.number)throw duplicateReceiptError(old,identity);
+  }
   const attemptStorage = target.kind === 'order' ? 'attemptedOrderSkus' : 'attemptedSkus';
   const attemptPrefix = target.kind === 'order' ? JSON.stringify([u.origin,u.pathname,u.searchParams.get('company'),target.number])+':' : '';
   const attemptedSkus = (await chrome.storage.local.get(attemptStorage))[attemptStorage] || [];
@@ -161,22 +222,24 @@ async function prepare(message) {
   let expectedCustomerName='';
   if(target.kind==='order'){
     const actual=roxyOrderRules.classify(result.customerName);
+    if(result.customerNumber!==cart.customerNumber)throw Error('BC 客户编号与购物车不符。');
     if(actual!=='ordinary'&&actual!==header.kind)throw Error('BC 客户名称识别为特殊客户，请先选择正确规则。');
     if(header.kind==='ranch'){
       expectedCustomerName=roxyOrderRules.ranchName(result.customerName,header.storeNumber);
       if(result.customerName!==expectedCustomerName)throw Error('BC Customer Name 缺少正确门店后缀；已有订单模式不改写单头。');
     }
-    if(externalDocumentNo&&result.externalDocumentNo!==externalDocumentNo)throw Error('BC External Document No. 与确认号码不一致；已有订单模式不会改写单头。');
+    if((externalDocumentNo||result.externalDocumentNo)&&String(result.externalDocumentNo||'').trim()!==externalDocumentNo)throw Error('BC External Document No. 与确认号码不一致；已有订单模式不会改写单头。');
   }
   const shipping = result.shipping;
   if (shipToCode.trim() && (shipping?.mode !== 'alternate' || String(shipping?.code || '').trim().toUpperCase() !== shipToCode.trim().toUpperCase())) {
     throw Error('BC Ship-to 与购物车不匹配。请先在 BC 选择对应 Alternate Shipping Address，再开始填写。扩展未改动地址。');
   }
   active = { id: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId, url: tab.url,
-    documentId: candidates[0].documentId, target, attemptStorage, attemptPrefix, lines, crvPlan:crv.plan, customer: cart.customerNumber, shipToCode, externalDocumentNo, expectedCustomerName, touched: new Set(), cancelled: false, waitingForFocus: true };
+    documentId: candidates[0].documentId, target, attemptStorage, attemptPrefix, lines, crvPlan:crv.plan, customer: cart.customerNumber, shipToCode, externalDocumentNo, expectedCustomerName, receiptKey:identity?.key, receiptKind:identity?.kind, allCount:identity?.allCount, touched: new Set(), cancelled: false, waitingForFocus: true };
   const run = active;
   try {
     const needsFocus = !await foreground(run);
+    if(run.receiptKey)await reserveReceipt(run,target.number);
     await saveReport({ state: 'running', quote: target.number, documentKind:target.kind, total: lines.length, completed: 0, crvPlan:crv.plan, externalDocumentNo, shipToCode,
       stage: needsFocus ? 'foreground' : 'preflight' });
     return { run, needsFocus };
@@ -189,6 +252,10 @@ async function prepare(message) {
 async function finish(run, result) {
   if (active !== run) return;
   try {
+    if(run.receiptKey&&run.receiptId){
+      const old=(await receiptTable())[run.receiptKey];
+      if(old?.id===run.receiptId&&old.state!=='filled')await saveReceipt(run,{state:result.ok&&!run.cancelled&&result.completed===run.allCount?'filled':'review',updatedAt:Date.now()});
+    }
     await saveReport({ ...result, state: run.cancelled || result.code === 'stopped' ? 'stopped'
       : result.ok ? 'done' : 'failed', attempted: [...run.touched] });
   } finally {
@@ -225,7 +292,12 @@ async function prepareCreation(message) {
   const u = new URL(tab?.url || 'about:blank');
   if (!tab?.active || u.origin !== 'https://businesscentral.dynamics.com' || !/\/Production\/?$/i.test(u.pathname) ||
       u.searchParams.get('page') !== '9305' || !u.searchParams.get('company')) throw Error('请打开 Production 的 Sales Orders 列表。');
-  const run = {id:crypto.randomUUID(),tabId:tab.id,windowId:tab.windowId,origin:u.origin,path:u.pathname,
+  const identity=await receiptIdentity(u,cart,header,message);
+  const prior=(await receiptTable())[identity.key];
+  const repeatReceiptId=message.repeatReceiptId||'';
+  if(prior&&(identity.kind!=='cart'||prior.state!=='filled'||!prior.number||prior.id!==repeatReceiptId))throw duplicateReceiptError(prior,identity);
+  if(!prior&&repeatReceiptId)throw Error('先前购物车记录已改变，请重新确认。');
+  const run = {id:crypto.randomUUID(),receiptKey:identity.key,receiptKind:identity.kind,receiptId:crypto.randomUUID(),repeatReceiptId,tabId:tab.id,windowId:tab.windowId,origin:u.origin,path:u.pathname,
     company:u.searchParams.get('company'),customer:cart.customerNumber,shipToCode,externalDocumentNo,customerKind:header.kind,poNumber:message.poNumber||'',storeNumber:message.storeNumber||'',crvRevision:crv.revision,captureId:cart.captureId,first:message.first === true,waiting:true};
   creation=run;
   try { await creationReport(run,{state:'running',stage:'等待 BC 回到前台',customer:run.customer}); }
@@ -275,7 +347,7 @@ async function launchCreation(run) {
     run.documentId=list[0].documentId;
     if(!await creationGate(run,'9305')) throw Error('BC 未在前台。');
     // Persist BEFORE the first mutation. A lost response or worker restart cannot replay New.
-    await chrome.storage.local.set({pendingCreation:{id:run.id,customer:run.customer,company:run.company,shipToCode:run.shipToCode,captureId:run.captureId}});
+    await reserveReceipt(run);
     await creationReport(run,{stage:'新建订单（仅一次）'});
     if(!await creationGate(run,'9305')) throw Error('BC 未在前台。');
     const clicked=await chrome.tabs.sendMessage(run.tabId,{type:'ROXY_CREATE_CLICK',runId:run.id},{documentId:run.documentId});
@@ -300,7 +372,7 @@ async function launchCreation(run) {
     const result=await chrome.tabs.sendMessage(run.tabId,{type:'ROXY_CREATE_CUSTOMER',runId:run.id,customer:run.customer,shipToCode:run.shipToCode},{documentId:run.documentId});
     if(!result?.ok || !/^S\d{5,15}$/.test(result.number||''))throw Error(result?.error || '客户选择结果不明确。');
     number=result.number;
-    await chrome.storage.local.set({pendingCreation:{id:run.id,customer:run.customer,company:run.company,shipToCode:run.shipToCode,captureId:run.captureId,number}});
+    await saveReceipt(run,{number,state:'created'},{pendingCreation:{id:run.id,customer:run.customer,company:run.company,shipToCode:run.shipToCode,captureId:run.captureId,receiptKey:run.receiptKey,receiptId:run.receiptId,number}});
     const actualKind=roxyOrderRules.classify(result.customerName);
     if(actualKind!=='ordinary'&&actualKind!==run.customerKind)throw Error('BC 客户名称确认是特殊客户，但未选择对应规则；请人工核对。');
     if(run.shipToCode){
@@ -333,7 +405,7 @@ async function launchCreation(run) {
       await creationReport(run,{number,stage:'独立核对已保存的单头'});
       if(!await verifyCreatedHeader(run,number))throw Error('无法独立核对已保存的 Ship-to 或 External Document No.；禁止写入商品。');
     }
-    await chrome.storage.local.set({pendingCreation:null,lastCreatedCaptureId:run.captureId});
+    await saveReceipt(run,{state:'created',number},{pendingCreation:null,lastCreatedCaptureId:run.captureId});
     await creationReport(run,{state:'created',number,stage:'订单已创建；转入商品填写'});
     await ordered(async()=>{
       if(creation!==run || run.cancelled)throw Error(run.reason||'任务已停止。');
@@ -380,14 +452,21 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const type = message?.type;
   if(extensionPopup(sender)&&type==='ROXY_CREATE_START'){
-    ordered(()=>prepareCreation(message)).then(run=>{respond({ok:true,needsFocus:true});launchCreation(run).catch(console.error);},e=>respond({ok:false,error:e.message}));
+    ordered(()=>prepareCreation(message)).then(run=>{respond({ok:true,needsFocus:true});launchCreation(run).catch(console.error);},e=>respond({ok:false,error:e.message,repeat:e.repeat}));
     return true;
   }
   if(extensionPopup(sender)&&type==='ROXY_CREATE_UNLOCK'){
     ordered(async()=>{
       if(active||creation||message.confirmed!==true)throw Error('请先停止任务并人工核对 BC。');
       const {pendingCreation}=await chrome.storage.local.get('pendingCreation');
-      if(pendingCreation)await chrome.storage.local.set({pendingCreation:null,lastCreatedCaptureId:pendingCreation.captureId});
+      if(pendingCreation){
+        const extra={pendingCreation:null,lastCreatedCaptureId:pendingCreation.captureId};
+        if(pendingCreation.receiptKey&&pendingCreation.receiptId){
+          const old=(await receiptTable())[pendingCreation.receiptKey];
+          await saveReceipt(pendingCreation,{state:old?.state==='filled'?'filled':'review',updatedAt:Date.now()},extra);
+        }
+        else await chrome.storage.local.set(extra);
+      }
       return {ok:true};
     }).then(respond,e=>respond({ok:false,error:e.message}));
     return true;

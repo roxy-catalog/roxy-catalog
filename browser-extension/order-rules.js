@@ -9,7 +9,8 @@
     ['19630','Lynnwood / Grocery'],['19630 002','Lynnwood / Dairy']
   ];
   const clean=v=>typeof v==='string'?v.trim():'';
-  function classify(label){
+  function classify(label,customerNumber){
+    if(clean(customerNumber)==='2750')return 'ranch';
     const name=clean(label).toUpperCase();
     if(/\bTAWA\b|99\s*RANCH|大华|大華/.test(name))return 'ranch';
     if(/\bT\s*&\s*T\b|大统华|大統華/.test(name))return 'tt';
@@ -29,7 +30,7 @@
     const raw=cart?.shipToCode==null?'':cart.shipToCode;
     if(typeof raw!=='string'||!/^[a-z0-9 ._-]{0,20}$/i.test(raw.trim()))throw Error('Ship-to Code 格式无效。');
     if(mode==='quote')return {kind:'ordinary',shipToCode:raw.trim(),externalDocumentNo:''};
-    const inferred=classify(cart?.customerLabel);
+    const inferred=classify(cart?.customerLabel,cart?.customerNumber);
     const kind=message.customerKind||inferred;
     if(!['ordinary','tt','ranch'].includes(kind)||inferred!=='ordinary'&&kind!==inferred)throw Error('客户类型与当前 Catalog 客户名称不匹配。');
     const code=message.shipToSelection==null?raw.trim():message.shipToSelection;

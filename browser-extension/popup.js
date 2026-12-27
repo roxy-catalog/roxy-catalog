@@ -77,7 +77,7 @@ async function render() {
   unlock.hidden = !pendingCreation || running;
   if (captureId !== cart?.captureId) {
     confirmWrite.checked = false;
-    customerKind.value=roxyOrderRules.classify(cart?.customerLabel);
+    customerKind.value=roxyOrderRules.classify(cart?.customerLabel,cart?.customerNumber);
     shipToSelection.value=cart?.shipToCode||'';
     poNumber.value='';storeNumber.value=roxyOrderRules.storeHint(cart?.customerLabel);lastStore=storeNumber.value;
   }
@@ -91,7 +91,7 @@ async function render() {
   }
   const order = kind.value === 'order', create=kind.value==='create';
   headerPanel.hidden=!(order||create);
-  const inferred=roxyOrderRules.classify(cart?.customerLabel);
+  const inferred=roxyOrderRules.classify(cart?.customerLabel,cart?.customerNumber);
   customerKind.disabled=running||inferred!=='ordinary';
   ttStores.hidden=customerKind.value!=='tt';ranchStore.hidden=customerKind.value!=='ranch';
   if(customerKind.value==='tt'){
@@ -127,7 +127,11 @@ start.onclick = async () => {
   if (pending || !confirmWrite.checked) return;
   pending = true;
   try {
-    const response = await chrome.runtime.sendMessage({ type: kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START', confirmed: true, first: first.checked, captureId, kind:kind.value, orderNumber:orderNumber.value, crvRevision, customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:'' });
+    const request = { type: kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START', confirmed: true, first: first.checked, captureId, kind:kind.value, orderNumber:orderNumber.value, crvRevision, customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:'' };
+    let response=await chrome.runtime.sendMessage(request);
+    if(!response?.ok&&request.type==='ROXY_CREATE_START'&&response?.repeat&&window.confirm('同样商品的上一张无 PO 订单 '+response.repeat.number+' 已完成商品填写。只有确实要创建独立的新订单才继续。确认新建另一张相同订单？')){
+      response=await chrome.runtime.sendMessage({...request,repeatReceiptId:response.repeat.id});
+    }
     if (!response?.ok) throw Error(response?.error || '无法启动。');
     confirmWrite.checked = false;
     set('');
@@ -140,7 +144,7 @@ stop.onclick = async () => {
   set('已请求停止，请等候 BC 返回结果。');
 };
 unlock.onclick=async()=>{
-  if(!window.confirm('确认您已经在 BC 核对上一次新建结果。解锁不会删除任何订单，且旧购物车快照仍禁止重建。'))return;
+  if(!window.confirm('确认您已经在 BC 核对上一次新建结果。解锁不会删除任何订单，也不会解除相同 PO 或待核对购物车的防重记录。'))return;
   const r=await chrome.runtime.sendMessage({type:'ROXY_CREATE_UNLOCK',confirmed:true});
   set(r?.ok?'已解除待核对锁；如有订单，请使用已有空白订单模式。':r?.error||'无法解锁。');await render();
 };

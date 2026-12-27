@@ -11,14 +11,14 @@ const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' 
 const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
 const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
 
-function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules, customerLabel, savedExternalDocumentNo, customerBaseName, savedCustomerName } = {}) {
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules, customerLabel, savedExternalDocumentNo, customerBaseName, savedCustomerName, initialLocal } = {}) {
   const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
   const session = { cart: {
     ok: true, captureId: 'cart-1', customerNumber: '100139', customerLabel, shipToCode, lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
       { sku: '105059A', quantity: 3, unit: 'PK' }]
   } };
   if (sessionReport) session.fillReport = sessionReport;
-  const local = pendingCreation ? {pendingCreation} : {};
+  const local = initialLocal ? structuredClone(initialLocal) : pendingCreation ? {pendingCreation} : {};
   if(crvRules!==undefined)local.crvRules=crvRules;
   const messages = [];
   const opened = [];
@@ -87,11 +87,11 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
         if(options.files[0]==='create.js')return [{documentId:'new-frame',result:tab.url.includes('page=9305')?{listReady:true}:{blankReady:true}}];
         assert.deepEqual([...options.files], ['fill.js']);
         const documents = options.target.tabId === reader?.id ? ['saved-frame'] : candidates;
-        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, shipping: options.target.tabId === reader?.id && savedShipping ? savedShipping : shipping, ...docDetails, ...(options.target.tabId===reader?.id&&savedExternalDocumentNo!==undefined?{externalDocumentNo:savedExternalDocumentNo}:{}), ...(options.target.tabId===reader?.id&&savedCustomerName!==undefined?{customerName:savedCustomerName}:{}) } }));
+        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, customerNumber:'100139', shipping: options.target.tabId === reader?.id && savedShipping ? savedShipping : shipping, ...docDetails, ...(options.target.tabId===reader?.id&&savedExternalDocumentNo!==undefined?{externalDocumentNo:savedExternalDocumentNo}:{}), ...(options.target.tabId===reader?.id&&savedCustomerName!==undefined?{customerName:savedCustomerName}:{}) } }));
       }
     }
   };
-  const context=vm.createContext({chrome,URL,crypto,console,setTimeout:fn=>setTimeout(fn,2)});
+  const context=vm.createContext({chrome,URL,crypto,TextEncoder,console,setTimeout:fn=>setTimeout(fn,2)});
   context.importScripts = (...names)=>{for(const name of names){assert.ok(['crv.js','order-rules.js'].includes(name));vm.runInContext(readFileSync(join(__dirname,'../browser-extension',name),'utf8'),context);}};
   vm.runInContext(script,context);
   function send(message, origin = popup) {
@@ -368,4 +368,78 @@ test('order rules preserve department suffix and leading zeros and never append 
   assert.throws(()=>r.resolve({customerLabel:'TAWA SUPERMARKET'},{poNumber:'PO123',storeNumber:'1012',shipToSelection:'1013'},'create'));
   assert.equal(r.ranchName('TAWA SUPERMARKET, INC.','1035'),'TAWA SUPERMARKET, INC.1035');
   assert.throws(()=>r.ranchName('TAWA SUPERMARKET, INC.1012','1035'));
+});
+
+async function until(predicate){
+  for(let i=0;i<150&&!predicate();i++)await new Promise(r=>setTimeout(r,2));
+  assert.ok(predicate(),'expected state did not arrive');
+}
+const receipt=s=>Object.values(s.local.orderReceiptsV1||{})[0];
+test('same raw PO stays blocked across recapture, changed quantities, address and worker restart',async()=>{
+  const cfg={activeUrl:listUrl,docDetails:{...createdDetails,externalDocumentNo:'TESTPO'},shipping:{mode:'default'}};
+  const s=harness(cfg);
+  assert.equal((await s.send({...createStart,first:false,poNumber:'TESTPO'})).ok,true);
+  await s.dispatched;
+  assert.equal(receipt(s).number,'S12345678');
+  assert.equal(receipt(s).state,'created');
+  s.finish({ok:true,completed:2});
+  await until(()=>receipt(s).state==='filled');
+  const r=harness({...cfg,initialLocal:s.local});
+  r.session.cart.captureId='cart-2';
+  r.session.cart.lines[0].quantity=99;
+  const blocked=await r.send({...createStart,captureId:'cart-2',poNumber:'testpo',shipToSelection:'A02'});
+  assert.equal(blocked.ok,false);assert.match(blocked.error,/S12345678/);assert.equal(blocked.repeat,undefined);
+  assert.equal(r.messages.length,0);
+  const other=harness({...cfg,initialLocal:s.local,activeUrl:listUrl.replace('page=9305','page=42'),docDetails:{...createdDetails,documentNumber:'S99999999',externalDocumentNo:'TESTPO'}});
+  other.session.cart.captureId='cart-2';
+  assert.equal((await other.send({...start,captureId:'cart-2',kind:'order',orderNumber:'S99999999',poNumber:'TESTPO'})).ok,false);
+  assert.equal(other.messages.length,0);
+});
+test('uncertain PO remains blocked on new capture even after general unlock',async()=>{
+  const s=harness({activeUrl:listUrl,createScenario:'uncertain'});
+  assert.equal((await s.send({...createStart,poNumber:'UNCERTAIN'})).ok,true);
+  await until(()=>s.session.creationReport.state==='failed');
+  assert.equal(receipt(s).state,'pending');
+  assert.equal((await s.send({type:'ROXY_CREATE_UNLOCK',confirmed:true})).ok,true);
+  assert.equal(receipt(s).state,'review');
+  s.session.cart.captureId='cart-2';
+  const blocked=await s.send({...createStart,captureId:'cart-2',poNumber:'uncertain'});
+  assert.equal(blocked.ok,false);assert.match(blocked.error,/待核对/);assert.equal(blocked.repeat,undefined);
+  assert.equal(s.messages.length,1);
+});
+test('no-PO identical complete cart requires separate explicit confirmation; partial cart cannot repeat',async()=>{
+  for(const full of [true,false]){
+    const cfg={activeUrl:listUrl,docDetails:createdDetails,shipping:{mode:'default'}};
+    const s=harness(cfg);
+    assert.equal((await s.send({...createStart,first:!full})).ok,true);
+    await s.dispatched;
+    s.finish({ok:true,completed:full?2:1});
+    await until(()=>receipt(s).state===(full?'filled':'review'));
+    const r=harness({...cfg,initialLocal:s.local});
+    r.session.cart.captureId='cart-2';r.session.cart.lines.reverse();
+    const request={...createStart,first:false,captureId:'cart-2'};
+    const blocked=await r.send(request);
+    assert.equal(blocked.ok,false);
+    assert.equal(r.messages.length,0);
+    if(full){
+      assert.equal(blocked.repeat.number,'S12345678');
+      assert.equal((await r.send({...request,repeatReceiptId:'wrong'})).ok,false);
+      assert.equal((await r.send({...request,repeatReceiptId:blocked.repeat.id})).ok,true);
+      await r.dispatched;
+      assert.equal(r.messages.filter(m=>m.message.type==='ROXY_CREATE_CLICK').length,1);
+      r.finish({ok:true,completed:2});
+      await until(()=>receipt(r).state==='filled');
+    }else assert.equal(blocked.repeat,undefined);
+  }
+});
+
+test('confirmed TAWA account 2750 requires ranch fields even with no captured customer label',()=>{
+  const ctx=vm.createContext({});
+  vm.runInContext(readFileSync(join(__dirname,'../browser-extension/order-rules.js'),'utf8'),ctx);
+  const r=ctx.roxyOrderRules;
+  assert.equal(r.classify('', '2750'),'ranch');
+  assert.throws(()=>r.resolve({customerNumber:'2750'},{customerKind:'ordinary'},'create'));
+  const header=r.resolve({customerNumber:'2750'},{poNumber:'9909584630',storeNumber:'1035'},'create');
+  assert.equal(header.externalDocumentNo,'9909584630 #1035');
+  assert.equal(header.shipToCode,'1035');
 });
