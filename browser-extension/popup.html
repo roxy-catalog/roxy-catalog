@@ -28,14 +28,25 @@
   <p id="cartSummary" aria-live="polite"></p>
   <ul id="preview" aria-label="待填写商品"></ul>
   <label><input type="checkbox" id="first" checked> 只填购物车第一行</label>
+  <details>
+    <summary>CRV 对照表（本机）</summary>
+    <label for="crvRules">每行：SKU G/L Account（非 CRV 商品填 NONE）</label>
+    <textarea id="crvRules" rows="5" style="width:100%;box-sizing:border-box" spellcheck="false" placeholder="SKU ACCOUNT"></textarea>
+    <small>已知账户：2013、2015、2016、2017、2018。按 CS 箱数汇总；未配置则不会自动推断。</small>
+    <button id="crvSave">保存对照表</button>
+  </details>
+  <p id="crvPreview" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
+  <button id="crvCopy" hidden>复制当前购物车 CRV 预览</button>
   <label>单据类型 <select id="kind"><option value="quote">Sales Quote（测试）</option><option value="order">Sales Order（新空白订单）</option><option value="create">Sales Order（自动新建）</option></select></label>
   <label id="orderLabel" hidden>当前订单编号<input id="orderNumber" maxlength="16" placeholder="S00000000" autocomplete="off"></label>
-  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行。自动新建模式会创建订单并选择上述送货地址；BC 可能自动保存。</label>
+  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行，我已核对 CRV 预览（CRV 行需手工添加）。自动新建模式会创建订单并选择上述送货地址；BC 可能自动保存。</label>
   <button id="start" disabled>开始自动填写</button>
   <button id="stop" hidden>停止填写</button>
   <p id="createOutput" role="status" style="white-space:pre-wrap"></p>
   <button id="unlock" hidden>核对后解除新建锁</button>
   <p id="runOutput" role="status"></p>
+  <button id="crvCopyCompleted" hidden>复制此次订单 CRV</button>
+  <textarea id="crvFallback" readonly hidden aria-label="手工复制 CRV 文本" rows="4" style="width:100%;box-sizing:border-box"></textarea>
   <p id="status" role="status"></p>
 
   <details>
@@ -57,6 +68,7 @@
     <button id="lookuprows">检查下拉数据行</button>
     <button id="lookupmatch">检查 SKU 精确匹配</button>
   </details>
+  <script src="crv.js"></script>
   <script src="popup.js"></script>
   <script src="diagnostics.js"></script>
 </body>

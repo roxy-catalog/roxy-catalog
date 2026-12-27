@@ -11,7 +11,7 @@ const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' 
 const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
 const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
 
-function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping } = {}) {
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules } = {}) {
   const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
   const session = { cart: {
     ok: true, captureId: 'cart-1', customerNumber: '100139', shipToCode, lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
@@ -19,6 +19,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
   } };
   if (sessionReport) session.fillReport = sessionReport;
   const local = pendingCreation ? {pendingCreation} : {};
+  if(crvRules!==undefined)local.crvRules=crvRules;
   const messages = [];
   const opened = [];
   const closed = [];
@@ -82,7 +83,9 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
       }
     }
   };
-  vm.runInNewContext(script, { chrome, URL, crypto, console, setTimeout: fn => setTimeout(fn, 2) });
+  const context=vm.createContext({chrome,URL,crypto,console,setTimeout:fn=>setTimeout(fn,2)});
+  context.importScripts = name=>{assert.equal(name,'crv.js');vm.runInContext(readFileSync(join(__dirname,'../browser-extension/crv.js'),'utf8'),context);};
+  vm.runInContext(script,context);
   function send(message, origin = popup) {
     return new Promise(resolve => {
       const wait = onMessage(message, origin, resolve);
@@ -288,4 +291,36 @@ test('missing Ship-to or wrong saved address stops before fill and retains order
     assert.equal(s.session.creationReport.number,'S12345678');
     assert.equal(s.messages.some(m=>m.message.type==='ROXY_FILL_RUN'),false);
   }
+});
+
+test('CRV rule version pinning, first-row scope, and manual-only line plan',async()=>{
+  const s=harness({crvRules:'101001A 2018'});
+  assert.equal((await s.send(start)).ok,false,'unconfirmed rule version must be blocked');
+  assert.equal(s.messages.length,0);
+  assert.equal((await s.send({...start,crvRevision:'101001A 2018'})).ok,true);
+  await s.dispatched;
+  assert.equal(s.messages[0].message.lines.length,1,'only product row is written automatically');
+  assert.equal(s.session.fillReport.crvPlan.lines[0].account,'2018');
+  assert.equal(s.session.fillReport.crvPlan.lines[0].quantity,2);
+  assert.equal(s.session.fillReport.crvPlan.missing.length,0);
+  s.finish({ok:true,completed:1});
+});
+test('mapped non-CS CRV aborts before creating new Production order',async()=>{
+  const s=harness({activeUrl:listUrl,crvRules:'105059A 2018'});
+  const result=await s.send({...createStart,first:false,crvRevision:'105059A 2018'});
+  assert.equal(result.ok,false);assert.match(result.error,/CS/);assert.equal(s.messages.length,0);
+});
+test('CRV configuration allows only explicit account mapping, aggregates by account and never guesses',()=>{
+  const context=vm.createContext({});
+  vm.runInContext(readFileSync(join(__dirname,'../browser-extension/crv.js'),'utf8'),context);
+  const {canonical,plan,tsv}=context.roxyCrv;
+  assert.equal(canonical('B 2018\nA 2018\nC NONE'),'A 2018\nB 2018\nC NONE');
+  assert.throws(()=>canonical('A 9999'));
+  assert.throws(()=>canonical('A 2018\na NONE'));
+  const result=plan([{sku:'A',unit:'CS',quantity:2},{sku:'B',unit:'CS',quantity:3},{sku:'C',unit:'CS',quantity:5},{sku:'D',unit:'CS',quantity:9}],'A 2018\nB 2018\nC NONE');
+  assert.equal(result.lines.length,1);assert.equal(result.lines[0].quantity,5);
+  assert.equal(result.missing.join(','),'D');assert.equal(result.errors.length,0);
+  assert.equal(tsv(result.lines),'G/L Account\t\t2018\t\t5\tCS');
+  assert.equal(plan([{sku:'A',unit:'PK',quantity:2}],'A 2018').errors.length,1);
+  assert.equal(plan([{sku:'A',unit:'CS',quantity:9999},{sku:'B',unit:'CS',quantity:1}],'A 2018\nB 2018').errors.length,1);
 });

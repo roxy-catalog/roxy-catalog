@@ -1,4 +1,5 @@
 'use strict';
+importScripts('crv.js');
 
 const quote = 'Q00000109';
 let active;
@@ -35,6 +36,14 @@ function normalize(cart, first) {
   return lines;
 }
 
+async function verifiedCrvPlan(lines, message) {
+  const {crvRules=''}=await chrome.storage.local.get('crvRules');
+  const revision=roxyCrv.canonical(crvRules);
+  if(revision!==(message.crvRevision||''))throw Error('CRV 对照表已变化，请重新查看预览并确认。');
+  const plan=roxyCrv.plan(lines,revision);
+  if(plan.errors.length)throw Error(plan.errors.join('；'));
+  return {revision,plan};
+}
 async function saveReport(patch) {
   active.report = { ...active.report, ...patch };
   await chrome.storage.session.set({ fillReport: active.report });
@@ -126,6 +135,7 @@ async function prepare(message) {
   const { cart } = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('购物车预览已变化。请重新读取并确认。');
   const lines = normalize(cart, message.first === true);
+  const crv = await verifiedCrvPlan(lines,message);
   const shipToCode = cart.shipToCode == null ? '' : cart.shipToCode;
   if (typeof shipToCode !== 'string' || !/^[a-z0-9 ._-]{0,20}$/i.test(shipToCode.trim())) throw Error('Ship-to Code 格式无效。');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -153,11 +163,11 @@ async function prepare(message) {
     throw Error('BC Ship-to 与购物车不匹配。请先在 BC 选择对应 Alternate Shipping Address，再开始填写。扩展未改动地址。');
   }
   active = { id: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId, url: tab.url,
-    documentId: candidates[0].documentId, target, attemptStorage, attemptPrefix, lines, customer: cart.customerNumber, shipToCode: shipToCode.trim(), touched: new Set(), cancelled: false, waitingForFocus: true };
+    documentId: candidates[0].documentId, target, attemptStorage, attemptPrefix, lines, crvPlan:crv.plan, customer: cart.customerNumber, shipToCode: shipToCode.trim(), touched: new Set(), cancelled: false, waitingForFocus: true };
   const run = active;
   try {
     const needsFocus = !await foreground(run);
-    await saveReport({ state: 'running', quote: target.number, documentKind:target.kind, total: lines.length, completed: 0,
+    await saveReport({ state: 'running', quote: target.number, documentKind:target.kind, total: lines.length, completed: 0, crvPlan:crv.plan,
       stage: needsFocus ? 'foreground' : 'preflight' });
     return { run, needsFocus };
   } catch (error) {
@@ -196,7 +206,7 @@ async function prepareCreation(message) {
   if (message.confirmed !== true) throw Error('请先确认新建订单和送货地址。');
   const {cart} = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('请重新读取购物车。');
-  normalize(cart,message.first === true);
+  const crv=await verifiedCrvPlan(normalize(cart,message.first === true),message);
   const shipToCode=cart.shipToCode==null?'':cart.shipToCode;
   if(typeof shipToCode!=='string'||!/^[a-z0-9 ._-]{0,20}$/i.test(shipToCode.trim()))throw Error('Ship-to Code 格式无效。');
   if ((await chrome.storage.local.get('pendingCreation')).pendingCreation) throw Error('上一次创建结果待核对，禁止再次新建。');
@@ -206,7 +216,7 @@ async function prepareCreation(message) {
   if (!tab?.active || u.origin !== 'https://businesscentral.dynamics.com' || !/\/Production\/?$/i.test(u.pathname) ||
       u.searchParams.get('page') !== '9305' || !u.searchParams.get('company')) throw Error('请打开 Production 的 Sales Orders 列表。');
   const run = {id:crypto.randomUUID(),tabId:tab.id,windowId:tab.windowId,origin:u.origin,path:u.pathname,
-    company:u.searchParams.get('company'),customer:cart.customerNumber,shipToCode:shipToCode.trim(),captureId:cart.captureId,first:message.first === true,waiting:true};
+    company:u.searchParams.get('company'),customer:cart.customerNumber,shipToCode:shipToCode.trim(),crvRevision:crv.revision,captureId:cart.captureId,first:message.first === true,waiting:true};
   creation=run;
   try { await creationReport(run,{state:'running',stage:'等待 BC 回到前台',customer:run.customer}); }
   catch(e){ creation=undefined; throw e; }
@@ -303,7 +313,7 @@ async function launchCreation(run) {
     await ordered(async()=>{
       if(creation!==run || run.cancelled)throw Error(run.reason||'任务已停止。');
       creation=undefined;
-      const next=await prepare({confirmed:true,kind:'order',orderNumber:number,first:run.first,captureId:run.captureId});
+      const next=await prepare({confirmed:true,kind:'order',orderNumber:number,first:run.first,captureId:run.captureId,crvRevision:run.crvRevision});
       launch(next.run).catch(console.error);
     });
   } catch(e) {
