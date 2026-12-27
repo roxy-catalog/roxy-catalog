@@ -6,20 +6,32 @@
   panel.ontoggle=()=>{confirmWrite.checked=false;render();};
   el('poPrompt').onclick=async()=>{
     try{
-      await navigator.clipboard.writeText('请从这张采购单全部页面按原顺序提取每一条商品行。只输出三列 CSV，每行商品编号,数量,单位。使用供应商商品编号，保留前导零和字母，单位按原文。不要输出标题、价格、金额、说明或代码框。不可推测、换算、合并、遗漏。若任一字段不清楚或缺失，填 ?。若页面不全，输出 ?。');
+      await navigator.clipboard.writeText('请只从同一 PO 号码的采购单页面按原顺序提取每一条商品行。只输出三列 CSV，每行商品编号,数量,单位。使用供应商商品编号，保留前导零和字母，单位按原文。不要输出标题、价格、金额、说明或代码框。不可推测、换算、合并、遗漏。若任一字段不清楚或缺失，填 ?。若页面不全，输出 ?。');
       notice.textContent='已复制提取指令。把识别结果粘贴到明细框。';
     }catch{notice.textContent='复制失败，请按示例整理明细。';}
   };
   let scan=null,source=null;
   const pages=el('scanPage'),checked=el('scanConfirm'),apply=el('poApply');
-  for(const control of [body,el('poAccount'),el('poId')])control.oninput=()=>{checked.checked=false;};
-  async function loadFile(f,page=1){
+  for(const control of [body,el('poAccount'),el('poId')])control.oninput=()=>{checked.checked=false;panel.hasDraft=true;};
+  function resetFile(){
+    source=scan=null;checked.checked=false;
+    for(const id of ['poAccount','poId','poRows','poFile'])el(id).value='';
+    for(const id of ['scanInfo','scanText','poNotice'])el(id).textContent='';
+    for(const id of ['pageLabel','scanSource','scanCheck'])el(id).hidden=true;
+    pages.replaceChildren();panel.hasDraft=false;
+  }
+  el('poReset').onclick=()=>{resetFile();panel.open=false;confirmWrite.checked=false;render();};
+  async function loadFile(f,page=1,switching=false){
     if(apply.disabled)return;
+    if(!switching && (source || body.value.trim()))resetFile();
+    panel.hasDraft=true;confirmWrite.checked=false;
     scan=null;source=f;checked.checked=false;
+    el('poReset').disabled=true;
+    if(switching)el('poId').value='';
     body.value='';apply.disabled=file.disabled=pages.disabled=body.disabled=true;
     el('scanCheck').hidden=el('scanSource').hidden=true;
     el('scanInfo').textContent=el('scanText').textContent='';
-    if(page===1)el('pageLabel').hidden=true;
+    if(!switching)el('pageLabel').hidden=true;
     try{
       if(!f)throw Error('请一次选择一个文件。');
       if(/[.](pdf|png|jpe?g|webp)$/i.test(f.name)){
@@ -27,7 +39,7 @@
         el('poId').value='';
         scan=await readPOFile(f,page);
         if(scan.pages>1){
-          pages.replaceChildren(...Array.from({length:scan.pages},(_,i)=>new Option('第 '+(i+1)+' 页',String(i+1))));
+          pages.replaceChildren(...scan.labels.map((label,i)=>new Option(label,String(i+1))));
           pages.value=String(page);el('pageLabel').hidden=false;
         }
         el('scanCheck').hidden=el('scanSource').hidden=false;
@@ -35,6 +47,7 @@
         el('scanInfo').textContent=scan.note;
         el('poId').value=scan.po;
         body.value=scan.body;
+        if(scan.split){notice.textContent='同一 PO 号码出现在多页，禁止单页导入。请合并成一份三列表格后导入。';return;}
         notice.textContent='当前仅导入第 '+page+' 页。跨页的同一张 PO 请先合并明细。';
         return;
       }
@@ -42,9 +55,9 @@
       body.value=new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer());
       notice.textContent='已读取，请核对行数与原 PO。';
     }catch(e){notice.textContent='读取失败，'+e.message;}
-    finally{file.value='';apply.disabled=file.disabled=pages.disabled=body.disabled=false;}
+    finally{el('poReset').disabled=false;file.value='';apply.disabled=file.disabled=pages.disabled=body.disabled=false;}
   }
-  pages.onchange=()=>loadFile(source,Number(pages.value));
+  pages.onchange=()=>loadFile(source,Number(pages.value),true);
   file.onchange=()=>loadFile(file.files[0]);
   panel.ondragover=e=>e.preventDefault();
   panel.ondrop=e=>{
@@ -52,7 +65,10 @@
     if(!el('poApply').disabled)loadFile(e.dataTransfer.files.length===1?e.dataTransfer.files[0]:null);
   };
   el('poApply').onclick=async()=>{
+    if(apply.disabled)return;
+    apply.disabled=file.disabled=pages.disabled=el('poReset').disabled=true;
     try{
+      if(scan?.split)throw Error('请合并相同 PO 的全部页面后导入。');
       const draft=roxyPO.parse(el('poAccount').value,el('poId').value,body.value);
       if(scan&&!checked.checked)throw Error('请先对照原单勾选核对确认。');
       if(scan?.tt && ((scan.count && draft.lines.length!==scan.count) ||
@@ -62,9 +78,10 @@
       const result=await chrome.runtime.sendMessage({type:'ROXY_PO_STAGE',tt:!!scan?.tt,store,account:draft.customerNumber,po:draft.poNumber,text:body.value});
       if(!result?.ok)throw Error(result?.error||'导入失败。');
       kind.value='create';confirmWrite.checked=false;
-      panel.open=false;notice.textContent='';
+      panel.hasDraft=false;checked.checked=false;panel.open=false;notice.textContent='';
       set('已载入 PO 预览，未写入 BC。请对照原单核对商品行、客户规则及送货地址。');
       await render();
     }catch(e){notice.textContent=e.message;}
+    finally{apply.disabled=file.disabled=pages.disabled=el('poReset').disabled=false;}
   };
 })();

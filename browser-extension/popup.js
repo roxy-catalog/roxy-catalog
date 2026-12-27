@@ -123,7 +123,9 @@ async function render() {
   kind.disabled = orderNumber.disabled = running;
   start.textContent=kind.value==='resume'?'核对并预览续填':create?'创建订单并填写':'开始自动填写';
   poNumber.readOnly=cart?.source==='po';
-  const importing=document.getElementById('poImport').open;
+  const importPanel=document.getElementById('poImport');
+  const importing=importPanel.open||!!importPanel.hasDraft;
+  document.getElementById('draftWarning').hidden=!importPanel.hasDraft||importPanel.open;
   document.getElementById('capture').disabled=importing||running;
   start.disabled = importing || (cart?.source==='po' && !create) || !validReview || pending || running || dirty || !!crvError || !!headerError || !captureId || !confirmWrite.checked || (create && pendingCreation) || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
   stop.hidden = !running;
@@ -142,7 +144,7 @@ async function render() {
 }
 
 start.onclick = async () => {
-  if (document.getElementById('poImport').open || pending || !confirmWrite.checked) return;
+  if (document.getElementById('poImport').open || document.getElementById('poImport').hasDraft || pending || !confirmWrite.checked) return;
   pending = true;
   try {
     const request = { type: reviewMode?'ROXY_REVIEW_START':kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START',reviewId, confirmed: true, captureId, kind:kind.value==='resume'?'order':kind.value,resume:kind.value==='resume', orderNumber:orderNumber.value, crvRevision, customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:'' };

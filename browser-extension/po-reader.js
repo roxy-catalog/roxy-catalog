@@ -20,9 +20,29 @@
     ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
     return {canvas,ctx,scale};
   }
+  // Cache only text, scoped to the selected file in this popup.
+  const indexes=new WeakMap();
+  async function pageText(page){
+    const items=(await page.getTextContent()).items;
+    if(items.length>15000)throw Error('页面过大，请裁剪明细区域。');
+    return roxyScan.layout(items);
+  }
+  function summary(text,index){
+    const data=roxyScan.extract(text);
+    return [String(index+1),data.city,data.dept,data.po?'PO '+data.po:'',
+      data.verified?data.count+' 行 / '+data.qty+' 箱':'需核对'].filter(Boolean).join(' · ');
+  }
+  function result(text,ocr,index,pageNo){
+    const data=roxyScan.extract(text,ocr);
+    const split=!!data.po && index.numbers.filter(n=>n===data.po).length>1;
+    return {...data,split,pages:index.labels.length,labels:index.labels,text,pageNo};
+  }
   async function read(file,pageNo){
     if(file.size>20*1024*1024)throw Error('文件上限 20 MB。');
     let text='',ocr=true,pages=1;
+    let index=indexes.get(file);
+    if(index?.texts[pageNo-1]?.trim().length>=20)
+      return result(index.texts[pageNo-1],false,index,pageNo);
     if(/\.pdf$/i.test(file.name)){
       if(!Uint8Array.prototype.toHex)throw Error('请使用支持 Uint8Array.toHex 的新版 Chrome。');
       const pdf=await import(path('pdf.min.mjs'));
@@ -33,12 +53,24 @@
         const doc=await task.promise;
         pages=doc.numPages;
         if(pages>50)throw Error('最多 50 页，请拆分文件。');
-        const page=await doc.getPage(pageNo);
-        const items=(await page.getTextContent()).items;
-        if(items.length>15000)throw Error('页面过大，请裁剪明细区域。');
-        text=roxyScan.layout(items);
+        if(!index){
+          const texts=[];
+          let length=0;
+          for(let i=1;i<=pages;i++){
+            const sheet=await doc.getPage(i);
+            const content=await pageText(sheet);
+            length+=content.length;
+            if(length>1500000)throw Error('文件文字过多，请分批导入。');
+            texts.push(content);
+            sheet.cleanup();
+          }
+          index={texts,labels:texts.map(summary),numbers:texts.map(t=>roxyScan.extract(t).po)};
+          indexes.set(file,index);
+        }
+        text=index.texts[pageNo-1];
         ocr=text.trim().length<20;
         if(ocr){
+          const page=await doc.getPage(pageNo);
           const v=page.getViewport({scale:1});
           const {canvas,ctx,scale}=surface(v.width,v.height);
           await page.render({canvasContext:ctx,viewport:page.getViewport({scale})}).promise;
@@ -54,7 +86,7 @@
       }finally{bitmap.close();}
     }
     if(!text.trim())throw Error('无法识别，请换清晰正面照片。');
-    return {...roxyScan.extract(text,ocr),pages,text};
+    return result(text,ocr,index||{labels:['1'],numbers:[]},pageNo);
   }
   globalThis.readPOFile=read;
 })();

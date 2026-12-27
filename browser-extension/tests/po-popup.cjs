@@ -6,7 +6,7 @@ for(const [,id] of read('popup.html').matchAll(/ id="([^"]+)"/g)){
  nodes[id]={value:'',checked:false,children:[],append(el){this.children.push(el)},replaceChildren(){this.children=[]}};
 }
 const session={};const calls=[];
-const ui=vm.createContext({URLSearchParams,location:{search:''},document:{getElementById:id=>nodes[id],createElement:()=>({})},
+const ui=vm.createContext({TextDecoder,Option:function(name,value){this.text=name;this.value=value;},URLSearchParams,location:{search:''},document:{getElementById:id=>nodes[id],createElement:()=>({})},
  chrome:{storage:{session:{get:async()=>session},local:{get:async()=>({})},onChanged:{addListener(){}}},
  runtime:{sendMessage:async req=>{
  calls.push(req.type);
@@ -29,5 +29,35 @@ for(const file of ['crv.js','order-rules.js','popup.js','po.js','po-ui.js'])vm.r
  nodes.confirm.checked=true;await ui.render();
  assert.equal(nodes.start.disabled,false);
  assert.deepEqual(calls,['ROXY_FILL_STATUS','ROXY_PO_STAGE']);
+ nodes.poImport.open=true;
+ ui.readPOFile=async(f,page)=>({labels:['One','Two'],pages:2,po:'PO-'+page,body:'ITEM'+page+',2,CS',tt:true,count:1,qty:2,split:page===2});
+ nodes.poFile.files=[{name:'test.pdf'}];
+ await nodes.poFile.onchange();
+ assert.equal(nodes.poId.value,'PO-1');
+ nodes.scanConfirm.checked=true;nodes.scanPage.value='2';
+ await nodes.scanPage.onchange();
+ assert.equal(nodes.poId.value,'PO-2');
+ assert.equal(nodes.poRows.value,'ITEM2,2,CS');
+ assert.equal(nodes.scanConfirm.checked,false);
+ nodes.scanConfirm.checked=true;
+ await nodes.poApply.onclick();
+ assert.match(nodes.poNotice.textContent,/合并/);
+ nodes.poImport.open=false;
+ await ui.render();
+ assert.equal(nodes.start.disabled,true);
+ assert.equal(nodes.draftWarning.hidden,false);
+ nodes.poImport.open=true;
+ nodes.poFile.files=[{name:'next.csv',size:8,arrayBuffer:async()=>Buffer.from('ABC,1,CS')}];
+ await nodes.poFile.onchange();
+ assert.equal(nodes.poId.value,'');
+ assert.equal(nodes.poAccount.value,'');
+ assert.equal(nodes.poRows.value,'ABC,1,CS');
+ assert.equal(nodes.scanConfirm.checked,false);
+ nodes.poReset.onclick();await ui.render();
+ assert.equal(nodes.poRows.value,'');
+ assert.equal(nodes.poNumber.value,'TEST-1');
+ assert.equal(nodes.confirm.checked,false);
+ assert.deepEqual(calls,['ROXY_FILL_STATUS','ROXY_PO_STAGE']);
+ console.log('PASS page switch, duplicate PO pages, stale number cleared, cancel restores confirmed preview');
  console.log('PASS popup mock, duplicate error, preview, confirm gate, no BC calls');
 })();
