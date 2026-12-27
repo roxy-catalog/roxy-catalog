@@ -28,11 +28,14 @@
     const url=new URL(location.href);
     if(!production()||url.searchParams.get('page')!=='9305')return null;
     const listNames=['SALES ORDERS','销售订单','销售订单列表','銷售訂單'];
+    if(newForm())return null;
     const forms=all(document,'form').filter(f=>listNames.includes(upper(f.getAttribute('aria-label')).replace(/[:：]$/,'')));
-    if(forms.length!==1||newForm())return null;
-    const form=forms[0];
-    const candidates=all(form,'[role="menuitem"],button,[role="button"],a').filter(e=>{
-      if(e.matches(':disabled')||e.closest('[aria-disabled="true"],[inert]'))return false;
+    if(forms.length>1)return null;
+    // BC can render its command bar outside the page form. Only accept
+    // exact New labels in a toolbar or the identified Sales Orders form.
+    const scopes=[...forms,...all(document,'[role="toolbar"],.ms-nav-commandbar,.ms-nav-command-bar')];
+    const candidates=[...new Set(scopes.flatMap(scope=>all(scope,'[role="menuitem"],button,[role="button"],a')))].filter(e=>{
+      if(e.matches(':disabled')||e.closest('[aria-disabled="true"],[inert],[role="dialog"]'))return false;
       const labels=[e.innerText,e.getAttribute('aria-label'),e.getAttribute('title')].map(upper).filter(Boolean);
       return labels.some(v=>['NEW','新建','新增','新增訂單','新建订单'].includes(v)) &&
         !e.querySelector('button,[role="menuitem"],[role="button"],a');
