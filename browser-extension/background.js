@@ -575,7 +575,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       }
       const unknown=state.savedLines.filter(row=>row.type==='ITEM'&&!seen.has(row.sku));
       if(unknown.length)conflicts.push('订单另有商品 '+unknown.map(row=>row.sku).join('、'));
-      return {ok:true,number:state.documentNumber,matched,missing,conflicts,unclassified:[]};
+      // BC virtualizes the Lines grid. A missing DOM row is NOT proof that
+      // the saved order lacks the item. Never authorize a write from this probe.
+      const nonItem=state.savedLines.filter(row=>row.type!=='ITEM');
+      if(nonItem.length)conflicts.push('订单含其他类型行，须核对 CRV / G/L Account：'+nonItem.map(row=>row.sku).join('、'));
+      return {ok:true,number:state.documentNumber,matched,missing,conflicts,unclassified:[],
+        partial:true,readOnly:true,observedRows:state.savedLines.length};
     }).then(respond,e=>respond({ok:false,error:e.message}));return true;
   }
   if(type==='ROXY_CATALOG_HANDOFF'&&sender.id===chrome.runtime.id&&isCatalog(sender.url)){
