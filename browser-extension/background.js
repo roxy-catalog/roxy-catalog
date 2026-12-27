@@ -201,33 +201,46 @@ async function verifySavedLine(run, sku) {
   const viewUrl = quoteViewUrl(run.url);
   if (!line || !run.touched.has(sku) || !viewUrl || !await foreground(run)) return { state: 'unavailable' };
   const view = await chrome.tabs.create({ url: viewUrl, windowId: run.windowId, active: false });
+  let lastState = 'unavailable';
   try {
-    // Read only from a newly opened document. Never dispatch a filling command
-    // there, overwrite a line, or repeat the original mutation.
-    for (let attempt = 0; attempt < 40; attempt += 1) {
+    // A separate, read-only BC view must confirm the saved row. Never treat
+    // loading, missing/virtualized rows, or an unfinished edit as verification.
+    for (let attempt = 0; attempt < 60; attempt += 1) {
       if (!await foreground(run)) return { state: 'unavailable' };
-      const tab = await chrome.tabs.get(view.id);
-      if (tab.active) return { state: 'unavailable' };
+      const tab = await chrome.tabs.get(view.id).catch(() => null);
+      if (!tab || tab.active) return { state: 'unavailable' };
       if (tab.status === 'complete' && tab.url === viewUrl) {
-        let frames;
+        let frames = [];
         try {
           frames = await chrome.scripting.executeScript({
             target: { tabId: view.id, allFrames: true }, files: ['fill.js']
           });
-        } catch { frames = []; }
+        } catch { /* BC iframe may still be loading. */ }
         const candidates = frames.filter(frame => frame.result?.ready && frame.documentId);
         if (candidates.length === 1) {
-          return await chrome.tabs.sendMessage(view.id, {
-            type: 'ROXY_FILL_READ_SAVED', line, customer: run.customer, shipToCode: run.shipToCode, externalDocumentNo:run.externalDocumentNo, expectedCustomerName:run.expectedCustomerName, target: run.target
-          }, { documentId: candidates[0].documentId }) || { state: 'unavailable' };
+          let receipt;
+          try {
+            receipt = await chrome.tabs.sendMessage(view.id, {
+              type: 'ROXY_FILL_READ_SAVED', line, customer: run.customer,
+              shipToCode: run.shipToCode, externalDocumentNo: run.externalDocumentNo,
+              expectedCustomerName: run.expectedCustomerName, target: run.target
+            }, { documentId: candidates[0].documentId });
+          } catch { /* BC may replace the iframe during initialization. */ }
+          if (receipt?.state === 'verified' || receipt?.state === 'mismatch' ||
+              receipt?.state === 'duplicate' || receipt?.state === 'order_not_open' ||
+              receipt?.state === 'customer_unverified' ||
+              receipt?.state === 'ship_to_unverified' ||
+              receipt?.state === 'external_doc_unverified' ||
+              receipt?.state === 'customer_name_unverified') return receipt;
+          lastState = receipt?.state || 'unavailable';
+        } else if (candidates.length > 1) {
+          return { state: 'ambiguous_frames' };
         }
-        if (candidates.length > 1) return { state: 'unavailable' };
       }
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await pause(250);
     }
-    return { state: 'unavailable' };
+    return { state: lastState };
   } finally {
-    // If the user deliberately activated the view, leave that tab open.
     const tab = await chrome.tabs.get(view.id).catch(() => null);
     if (tab && !tab.active) await chrome.tabs.remove(view.id).catch(() => {});
   }
