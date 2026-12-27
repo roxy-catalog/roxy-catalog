@@ -490,8 +490,18 @@ async function verifyCreatedHeader(run,number,priorDocumentId) {
 async function launchCreation(run) {
   let number;
   try {
-    for(let i=0; i<25 && !await creationGate(run,'9305'); i++) await pause(100);
-    if(!await creationGate(run,'9305')) throw Error('BC 未回到前台。');
+    // The action popup can temporarily own focus on macOS. Ask Chrome to
+    // focus the already selected BC window after the response closes it.
+    if(chrome.windows.update)await chrome.windows.update(run.windowId,{focused:true}).catch(()=>{});
+    let focused=false;
+    for(let i=0;i<100;i++){
+      if(await creationGate(run,'9305')){
+        await pause(250);
+        if(await creationGate(run,'9305')){focused=true;break;}
+      }
+      await pause(100);
+    }
+    if(!focused)throw Error('BC 窗口未获得焦点。请切回 BC 后重试。');
     run.waiting=false;
     let list=[];
     for(let i=0;i<40;i++){
@@ -594,7 +604,7 @@ chrome.windows.onRemoved?.addListener(id=>{
   chrome.storage.session.remove('poDraftV1_'+id).catch(()=>{});
 });
 chrome.windows.onFocusChanged.addListener(windowId => {
-  if (creation && windowId !== creation.windowId && !(creation.waiting && windowId === chrome.windows.WINDOW_ID_NONE)) cancelCreation('BC 窗口离开前台。');
+  if (creation && windowId !== creation.windowId && windowId !== chrome.windows.WINDOW_ID_NONE) cancelCreation('BC 窗口离开前台。');
   if (!active || windowId === active.windowId) return;
   if (active.waitingForFocus && windowId === chrome.windows.WINDOW_ID_NONE) return;
   cancel('BC 窗口离开前台。');
