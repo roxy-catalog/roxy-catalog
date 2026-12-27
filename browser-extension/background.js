@@ -72,7 +72,9 @@ async function reviewCreation(message,sender){
     const switched=await chrome.tabs.update(target.id,{active:true});
     if(!switched?.active||switched.url!==target.url||bcScope(switched)?.key!==review.scope)throw Error('BC 目标已改变，停止。');
     const [current]=await chrome.tabs.query({active:true,windowId:review.windowId});
-    if(current?.id!==target.id||!(await chrome.windows.get(review.windowId)).focused)throw Error('BC 未在前台，停止。');
+    if(current?.id!==target.id)throw Error('BC 标签页未选中，停止。');
+    // The confirmation tab may still own window focus during this switch.
+    // launchCreation waits for the BC window to regain focus before any write.
   });
 }
 const sameDocument = sender => active && sender.tab?.id === active.tabId && sender.documentId === active.documentId;
