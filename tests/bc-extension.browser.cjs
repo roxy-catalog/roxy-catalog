@@ -369,8 +369,11 @@ async function packagedExtension(mode, savedQuantity) {
           window.actions=[];
           document.getElementById('new').onclick=()=>{
             actions.push('new');
-            document.body.innerHTML='<form aria-label="新建 - Sales Order"><h1>Sales Order</h1><h2 id="number"></h2><label id="clbl">Customer No.</label><input id="cee" aria-owns="lookup"><label id="nlbl">Customer Name</label><input id="nee"><span id="slbl">Status</span><span id="see">Open</span><span id="tlbl">Total Item Lines Entered</span><span id="tee">0</span><label id="shlbl">Ship-to</label><select id="shee"><option>Default (Sell-to Address)</option></select><div id="lookup" hidden><table><thead><tr><th>No.</th><th>Name</th></tr></thead></table><table><tbody><tr><td><button type="button" id="exact">100139</button></td><td>Test Customer</td></tr><tr><td>1001390</td><td>Other</td></tr></tbody></table></div></form>';
+            document.body.innerHTML='<form aria-label="新建 - Sales Order"><h1>Sales Order</h1><h2 id="number"></h2><label id="clbl">Customer No.</label><input id="cee" aria-owns="lookup"><label id="nlbl">Customer Name</label><input id="nee"><span id="slbl">Status</span><span id="see">Open</span><span id="tlbl">Total Item Lines Entered</span><span id="tee">0</span><div class="ms-nav-band-container"><label id="shlbl">Ship-to</label><select id="shee"><option>Default (Sell-to Address)</option><option>Alternate Shipping Address</option></select><div id="shipFields" hidden><label id="shcodelbl">Code</label><input id="shcodeee" aria-owns="shipLookup"><div id="shipLookup" hidden><table><thead><tr><th>Code</th><th>Name</th></tr></thead></table><table><tbody><tr><td><button type="button" id="shipExact">A01</button></td><td>Store A</td></tr><tr><td>A010</td><td>Other</td></tr></tbody></table></div></div></div><div id="lookup" hidden><table><thead><tr><th>No.</th><th>Name</th></tr></thead></table><table><tbody><tr><td><button type="button" id="exact">100139</button></td><td>Test Customer</td></tr><tr><td>1001390</td><td>Other</td></tr></tbody></table></div></form>';
             const c=document.getElementById('cee');
+            document.getElementById('shee').onchange=()=>{document.getElementById('shipFields').hidden=false;actions.push('ship-mode');};
+            document.getElementById('shcodeee').oninput=()=>{document.getElementById('shipLookup').hidden=false;actions.push('ship-lookup');};
+            document.getElementById('shipExact').onclick=()=>{document.getElementById('shipLookup').hidden=true;actions.push('ship-selected');};
             c.oninput=()=>{document.getElementById('lookup').hidden=false;actions.push('lookup:'+c.value);};
             document.getElementById('exact').onclick=()=>{actions.push('selected');document.getElementById('number').textContent='S12345678 ∙ Test Customer';document.getElementById('nee').value='Test Customer';document.getElementById('lookup').hidden=true;};
           };
@@ -386,7 +389,9 @@ async function packagedExtension(mode, savedQuantity) {
           const blank=window.roxyCreateDraft.inspect();
           const repeat=await send({type:'ROXY_CREATE_CLICK',runId:'test'});
           const chosen=await send({type:'ROXY_CREATE_CUSTOMER',runId:'test',customer:'100139'});
-          return {initial,before,clicked,blank,repeat,chosen,actions:window.actions};
+          const wrong=await send({type:'ROXY_CREATE_SHIP_TO',runId:'test',customer:'100139',number:'S99999999',code:'A01'});
+          const ship=await send({type:'ROXY_CREATE_SHIP_TO',runId:'test',customer:'100139',number:'S12345678',code:'A01'});
+          return {initial,before,clicked,blank,repeat,chosen,wrong,ship,actions:window.actions};
         });
         assert.equal(result.initial.listReady,true);
         assert.deepEqual(result.before,[]);
@@ -394,7 +399,9 @@ async function packagedExtension(mode, savedQuantity) {
         assert.equal(result.blank.blankReady,true);
         assert.equal(result.repeat.ok,false);
         assert.deepEqual(result.chosen,{ok:true,number:'S12345678'});
-        assert.deepEqual(result.actions,['new','lookup:100139','selected']);
+        assert.equal(result.wrong.ok,false);
+        assert.deepEqual(result.ship,{ok:true,code:'A01'});
+        assert.deepEqual(result.actions,['new','lookup:100139','selected','ship-mode','ship-lookup','ship-selected']);
         console.log('PASS automatic creation DOM');
       }finally{await page.close();}
     }

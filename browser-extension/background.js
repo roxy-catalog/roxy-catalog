@@ -193,11 +193,12 @@ async function creationReport(run, patch) {
 }
 async function prepareCreation(message) {
   if (active || creation) throw Error('已有任务在执行。');
-  if (message.confirmed !== true) throw Error('请先确认新建订单和默认送货地址。');
+  if (message.confirmed !== true) throw Error('请先确认新建订单和送货地址。');
   const {cart} = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('请重新读取购物车。');
   normalize(cart,message.first === true);
-  if (String(cart.shipToCode || '').trim()) throw Error('指定了 Ship-to Code；请先在 BC 手动创建并选择地址，再使用新空白订单模式。');
+  const shipToCode=cart.shipToCode==null?'':cart.shipToCode;
+  if(typeof shipToCode!=='string'||!/^[a-z0-9 ._-]{0,20}$/i.test(shipToCode.trim()))throw Error('Ship-to Code 格式无效。');
   if ((await chrome.storage.local.get('pendingCreation')).pendingCreation) throw Error('上一次创建结果待核对，禁止再次新建。');
   if ((await chrome.storage.local.get('lastCreatedCaptureId')).lastCreatedCaptureId === cart.captureId) throw Error('此购物车已创建订单，禁止重复创建。');
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
@@ -205,7 +206,7 @@ async function prepareCreation(message) {
   if (!tab?.active || u.origin !== 'https://businesscentral.dynamics.com' || !/\/Production\/?$/i.test(u.pathname) ||
       u.searchParams.get('page') !== '9305' || !u.searchParams.get('company')) throw Error('请打开 Production 的 Sales Orders 列表。');
   const run = {id:crypto.randomUUID(),tabId:tab.id,windowId:tab.windowId,origin:u.origin,path:u.pathname,
-    company:u.searchParams.get('company'),customer:cart.customerNumber,captureId:cart.captureId,first:message.first === true,waiting:true};
+    company:u.searchParams.get('company'),customer:cart.customerNumber,shipToCode:shipToCode.trim(),captureId:cart.captureId,first:message.first === true,waiting:true};
   creation=run;
   try { await creationReport(run,{state:'running',stage:'等待 BC 回到前台',customer:run.customer}); }
   catch(e){ creation=undefined; throw e; }
@@ -214,6 +215,35 @@ async function prepareCreation(message) {
 async function creationFrames(run) {
   return chrome.scripting.executeScript({target:{tabId:run.tabId,allFrames:true}, files:['create.js']});
 }
+
+async function verifyCreatedShipping(run,number) {
+  const original=await chrome.tabs.get(run.tabId);
+  const viewUrl=quoteViewUrl(original.url);
+  if(!viewUrl||!await creationGate(run,'42'))return false;
+  const view=await chrome.tabs.create({url:viewUrl,windowId:run.windowId,active:false});
+  try{
+    for(let i=0;i<40;i++){
+      if(!await creationGate(run,'42'))return false;
+      const tab=await chrome.tabs.get(view.id);
+      if(tab.active)return false;
+      if(tab.status==='complete'&&tab.url===viewUrl){
+        const frames=await chrome.scripting.executeScript({target:{tabId:view.id,allFrames:true},files:['fill.js']}).catch(()=>[]);
+        const matches=frames.filter(f=>f.documentId&&f.result?.documentKind==='order'&&f.result.documentNumber===number);
+        if(matches.length>1)return false;
+        if(matches.length===1){
+          const r=matches[0].result;
+          if(r.orderStatus==='open'&&r.customerNumber===run.customer&&r.shipping?.mode==='alternate'&&String(r.shipping.code||'').trim().toUpperCase()===run.shipToCode.toUpperCase())return true;
+        }
+      }
+      await pause(250);
+    }
+    return false;
+  }finally{
+    const tab=await chrome.tabs.get(view.id).catch(()=>null);
+    if(tab&&!tab.active)await chrome.tabs.remove(view.id).catch(()=>{});
+  }
+}
+
 async function launchCreation(run) {
   let number;
   try {
@@ -225,7 +255,7 @@ async function launchCreation(run) {
     run.documentId=list[0].documentId;
     if(!await creationGate(run,'9305')) throw Error('BC 未在前台。');
     // Persist BEFORE the first mutation. A lost response or worker restart cannot replay New.
-    await chrome.storage.local.set({pendingCreation:{id:run.id,customer:run.customer,company:run.company,captureId:run.captureId}});
+    await chrome.storage.local.set({pendingCreation:{id:run.id,customer:run.customer,company:run.company,shipToCode:run.shipToCode,captureId:run.captureId}});
     await creationReport(run,{stage:'新建订单（仅一次）'});
     if(!await creationGate(run,'9305')) throw Error('BC 未在前台。');
     const clicked=await chrome.tabs.sendMessage(run.tabId,{type:'ROXY_CREATE_CLICK',runId:run.id},{documentId:run.documentId});
@@ -247,16 +277,27 @@ async function launchCreation(run) {
     run.documentId=blank.documentId;
     await creationReport(run,{stage:'精确选择客户'});
     if(!await creationGate(run,'42'))throw Error('BC 未在前台。');
-    const result=await chrome.tabs.sendMessage(run.tabId,{type:'ROXY_CREATE_CUSTOMER',runId:run.id,customer:run.customer},{documentId:run.documentId});
+    const result=await chrome.tabs.sendMessage(run.tabId,{type:'ROXY_CREATE_CUSTOMER',runId:run.id,customer:run.customer,shipToCode:run.shipToCode},{documentId:run.documentId});
     if(!result?.ok || !/^S\d{5,15}$/.test(result.number||''))throw Error(result?.error || '客户选择结果不明确。');
     number=result.number;
+    await chrome.storage.local.set({pendingCreation:{id:run.id,customer:run.customer,company:run.company,shipToCode:run.shipToCode,captureId:run.captureId,number}});
+    if(run.shipToCode){
+      await creationReport(run,{number,stage:'精确选择 Ship-to 地址'});
+      if(!await creationGate(run,'42'))throw Error('BC 未在前台。');
+      const ship=await chrome.tabs.sendMessage(run.tabId,{type:'ROXY_CREATE_SHIP_TO',runId:run.id,number,customer:run.customer,code:run.shipToCode},{documentId:run.documentId});
+      if(!ship?.ok||String(ship.code||'').toUpperCase()!==run.shipToCode.toUpperCase())throw Error(ship?.error||'Ship-to 选择结果不明确。');
+    }
     if(!await creationGate(run,'42'))throw Error('BC 未在前台。');
     // Ensure the bookmark exists and a separate lines probe recognizes the exact new card.
     const tab=await chrome.tabs.get(run.tabId);
     if(!new URL(tab.url).searchParams.get('bookmark'))throw Error('新订单编号已识别，但尚无保存书签。');
     const checks=await chrome.scripting.executeScript({target:{tabId:run.tabId,allFrames:true},files:['fill.js']});
-    const exact=checks.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order'&&f.result.documentNumber===number&&f.result.orderStatus==='open'&&f.result.emptyOrder===true&&f.result.customerReadable&&f.result.shipping?.mode==='default');
-    if(exact.length!==1)throw Error('新订单未通过空白行及默认送货地址检查。');
+    const exact=checks.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order'&&f.result.documentNumber===number&&f.result.orderStatus==='open'&&f.result.emptyOrder===true&&f.result.customerReadable&&(!run.shipToCode?f.result.shipping?.mode==='default':f.result.shipping?.mode==='alternate'&&String(f.result.shipping?.code||'').trim().toUpperCase()===run.shipToCode.toUpperCase()));
+    if(exact.length!==1)throw Error('新订单未通过空白行及所确认送货地址检查。');
+    if(run.shipToCode){
+      await creationReport(run,{number,stage:'独立读取已保存的 Ship-to'});
+      if(!await verifyCreatedShipping(run,number))throw Error('无法独立核对已保存的 Ship-to；禁止写入商品。');
+    }
     await chrome.storage.local.set({pendingCreation:null,lastCreatedCaptureId:run.captureId});
     await creationReport(run,{state:'created',number,stage:'订单已创建；转入商品填写'});
     await ordered(async()=>{

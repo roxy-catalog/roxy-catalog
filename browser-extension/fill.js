@@ -171,6 +171,7 @@
       orderStatus: identified?.kind === 'order' ? orderStatus(scope) : null,
       emptyOrder: identified?.kind === 'order' && rows.length > 0 && rows.every(row => blank(context,row)),
       customerReadable: Boolean(scope && customer(scope)),
+      customerNumber: scope ? customer(scope) : null,
       ready: Boolean(context),
       blankRows: context ? dataRows(context.grid).filter(row => blank(context, row)).length : 0,
       shipping: shipping(scope),

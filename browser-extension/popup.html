@@ -30,7 +30,7 @@
   <label><input type="checkbox" id="first" checked> 只填购物车第一行</label>
   <label>单据类型 <select id="kind"><option value="quote">Sales Quote（测试）</option><option value="order">Sales Order（新空白订单）</option><option value="create">Sales Order（自动新建）</option></select></label>
   <label id="orderLabel" hidden>当前订单编号<input id="orderNumber" maxlength="16" placeholder="S00000000" autocomplete="off"></label>
-  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行。自动新建模式将创建订单并使用默认送货地址；BC 可能自动保存。</label>
+  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行。自动新建模式会创建订单并选择上述送货地址；BC 可能自动保存。</label>
   <button id="start" disabled>开始自动填写</button>
   <button id="stop" hidden>停止填写</button>
   <p id="createOutput" role="status" style="white-space:pre-wrap"></p>

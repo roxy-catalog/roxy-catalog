@@ -29,12 +29,22 @@
     return one(all(forms[0],'[role="menuitem"]').filter(e=>['NEW','新建'].includes(upper(e.innerText))&&!e.closest('[aria-disabled="true"]')));
   }
   function totalZero(form){return text(control(form,'Total Item Lines Entered'))==='0';}
+  function shippingControl(form){return control(form,'Ship-to')||one(all(form,'select').filter(e=>upper((e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' '))==='SHIP-TO'));}
+  function shipping(form){
+    const select=shippingControl(form);
+    if(!(select instanceof HTMLSelectElement))return {mode:'unknown'};
+    const name=upper(select.selectedOptions[0]?.textContent);
+    const mode=name==='DEFAULT (SELL-TO ADDRESS)'?'default':name==='ALTERNATE SHIPPING ADDRESS'?'alternate':name==='CUSTOM ADDRESS'?'custom':'unknown';
+    const band=select.closest('.ms-nav-band-container');
+    const input=mode==='alternate'&&band&&form.contains(band)?control(band,'Code'):null;
+    return {mode,select,input,code:text(input)};
+  }
   function state(form){
     if(!form)return null;
-    const ship=control(form,'Ship-to')||one(all(form,'select').filter(e=>upper((e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' '))==='SHIP-TO'));
+    const ship=shipping(form);
     return {number:number(form),customer:text(control(form,'Customer No.')),customerName:text(control(form,'Customer Name')),
       open:['OPEN','打开','开放'].includes(upper(text(control(form,'Status')))),zero:totalZero(form),
-      defaultShip:ship?.tagName==='SELECT'&&upper(ship.selectedOptions[0]?.textContent)==='DEFAULT (SELL-TO ADDRESS)'};
+      defaultShip:ship.mode==='default',shipping:ship.mode,shipToCode:ship.code||''};
   }
   function inspect(){
     if(!production())return {readOnly:true,listReady:false,blankReady:false};
@@ -56,25 +66,25 @@
     e.dispatchEvent(new Event('input',{bubbles:true,composed:true}));
   }
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-  function lookup(input,expected){
+  function lookup(input,expected,field='NO.') {
     const ids=['aria-owns','aria-controls'].flatMap(a=>(input.getAttribute(a)||'').split(/\s+/)).filter(Boolean);
     const root=one([...new Set(ids.map(id=>document.getElementById(id)).filter(shown))]);
     if(!root)return null;
-    const header=one(all(root,'th,[role="columnheader"]').filter(x=>[x.innerText,x.getAttribute('aria-label'),x.querySelector('button,[title]')?.getAttribute('title')].some(v=>upper(v)==='NO.')));
+    const header=one(all(root,'th,[role="columnheader"]').filter(x=>[x.innerText,x.getAttribute('aria-label'),x.querySelector('button,[title]')?.getAttribute('title')].some(v=>upper(v)===field)));
     if(!header||!Number.isInteger(header.cellIndex))return null;
     const table=header.closest('table');
-    if(!all(table,'th,[role="columnheader"]').some(x=>upper(x.innerText)==='NAME'))return null;
+    if(!table||!all(table,'th,[role="columnheader"]').some(x=>['NAME','ADDRESS'].includes(upper(x.innerText))))return null;
     const rows=all(root,'tr,[role="row"]').filter(r=>r.querySelector('td,[role="gridcell"]'));
     const options=rows.map(r=>[...r.querySelectorAll('td,[role="gridcell"]')].find(c=>c.closest('tr,[role="row"]')===r&&c.cellIndex===header.cellIndex))
       .filter(c=>c&&upper(c.innerText)===upper(expected));
-    if(options.length>1)throw Error('客户下拉出现重复匹配，停止。');
+    if(options.length>1)throw Error('下拉列表出现重复精确匹配，停止。');
     const option=options[0];
     if(!option)return null;
     return one(all(option,'button,a,[role="button"]').filter(e=>upper(e.innerText)===upper(expected)))||option;
   }
   let running=false;
   async function gate(runId,page){if(!(await chrome.runtime.sendMessage({type:'ROXY_CREATE_GATE',runId,page}))?.ok)throw Error('任务已停止或页面身份已改变。');}
-  async function selectCustomer(expected,runId){
+  async function selectCustomer(expected,runId,shipToCode){
     if(running||!production()||document.visibilityState!=='visible')throw Error('新建订单不在前台。');
     if(!/^[a-z0-9-]{1,20}$/i.test(expected))throw Error('客户编号格式无效。');
     const form=newForm(),initial=state(form);
@@ -96,7 +106,7 @@
       let previous='',stable=0;
       for(let i=0;i<125;i++){
         ensure();const s=state(form);
-        if(s.number&&s.customer===expected&&s.customerName&&s.open&&s.zero&&s.defaultShip&&input.getAttribute('aria-expanded')!=='true'){
+        if(s.number&&s.customer===expected&&s.customerName&&s.open&&s.zero&&(shipToCode?['default','alternate','custom'].includes(s.shipping):s.defaultShip)&&input.getAttribute('aria-expanded')!=='true'){
           if(s.number===previous)stable++;else{previous=s.number;stable=0;}
           if(stable>=4)return {ok:true,number:s.number};
         }else stable=0;
@@ -105,6 +115,70 @@
       throw Error('未能独立核对生成的订单号及客户；请检查 BC，切勿再次创建。');
     }finally{running=false;document.removeEventListener('keydown',cancel,true);document.removeEventListener('pointerdown',cancel,true);}
   }
+
+  // All address mutations remain confined to the newly created and numbered card.
+  async function selectShipTo(expected,customer,orderNumber,runId){
+    if(running||!production()||document.visibilityState!=='visible'||!expected||!/^[a-z0-9 ._-]{1,20}$/i.test(expected))throw Error('Ship-to 请求不合法。');
+    const form=newForm();
+    let cancelled=false;
+    const cancel=e=>{if(e.isTrusted)cancelled=true;};
+    const ensure=()=>{
+      const s=state(form);
+      if(cancelled||document.visibilityState!=='visible'||!form?.isConnected||newForm()!==form||s?.number!==orderNumber||upper(s.customer)!==upper(customer)||!s.open||!s.zero)
+        throw Error('新订单身份或状态已改变，停止地址选择。');
+      return shipping(form);
+    };
+    const permit=async()=>{ensure();await gate(runId,'42');return ensure();};
+    running=true;document.addEventListener('keydown',cancel,true);document.addEventListener('pointerdown',cancel,true);
+    try{
+      let ship=await permit();
+      if(ship.mode==='alternate'&&upper(ship.code)===upper(expected))return {ok:true,code:expected};
+      if(!['default','alternate','custom'].includes(ship.mode)||ship.select.disabled||ship.select.getAttribute('aria-disabled')==='true')throw Error('Ship-to 模式不可编辑。');
+      if(ship.mode!=='alternate'){
+        const option=one([...ship.select.options].filter(o=>upper(o.textContent)==='ALTERNATE SHIPPING ADDRESS'&&!o.disabled));
+        if(!option)throw Error('没有唯一 Alternate Shipping Address 选项。');
+        const {select}=await permit();
+        if(select!==ship.select||!option.isConnected)throw Error('Ship-to 控件已改变。');
+        select.focus();
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,option.value);
+        select.dispatchEvent(new Event('input',{bubbles:true,composed:true}));
+        select.dispatchEvent(new Event('change',{bubbles:true,composed:true}));
+      }
+      let input;
+      for(let i=0;i<100;i++){
+        ship=ensure();
+        if(ship.mode==='alternate'&&ship.input instanceof HTMLInputElement&&!ship.input.disabled&&!ship.input.readOnly){input=ship.input;break;}
+        await sleep(100);
+      }
+      if(!input)throw Error('未找到 Shipping 区域可编辑的 Code。');
+      if(upper(text(input))===upper(expected))return {ok:true,code:expected};
+      if((await permit()).input!==input)throw Error('Shipping Code 控件已改变。');
+      setInput(input,expected);
+      let option;
+      for(let i=0;i<100;i++){
+        ship=ensure();
+        if(ship.mode!=='alternate'||ship.input!==input||upper(input.value)!==upper(expected))throw Error('Ship-to 输入发生变化。');
+        option=lookup(input,expected,'CODE');
+        if(option)break;
+        await sleep(80);
+      }
+      if(!option)throw Error('找不到唯一、精确的 Ship-to Code；未开始商品填写。');
+      if((await permit()).input!==input||lookup(input,expected,'CODE')!==option)throw Error('Ship-to 下拉选项发生变化。');
+      click(option);
+      let stable=0;
+      for(let i=0;i<125;i++){
+        ship=ensure();
+        // The lookup must have closed; typing a Code alone is not sufficient.
+        if(ship.mode==='alternate'&&upper(ship.code)===upper(expected)&&
+           !lookup(input,expected,'CODE')&&input.getAttribute('aria-expanded')!=='true'){
+          if(++stable>=4)return {ok:true,code:expected};
+        }else stable=0;
+        await sleep(100);
+      }
+      throw Error('无法核对选定 Ship-to Code；停止商品填写。');
+    }finally{running=false;document.removeEventListener('keydown',cancel,true);document.removeEventListener('pointerdown',cancel,true);}
+  }
+
   let clicked=false;
   chrome.runtime.onMessage.addListener((m,sender,respond)=>{
     if(sender.id!==chrome.runtime.id)return;
@@ -118,8 +192,12 @@
       }catch(e){respond({ok:false,error:e.message});}})();
       return true;
     }
+    if(m?.type==='ROXY_CREATE_SHIP_TO'){
+      selectShipTo(m.code,m.customer,m.number,m.runId).then(respond,e=>respond({ok:false,error:e.message}));
+      return true;
+    }
     if(m?.type==='ROXY_CREATE_CUSTOMER'){
-      selectCustomer(m.customer,m.runId).then(respond,e=>respond({ok:false,error:e.message}));
+      selectCustomer(m.customer,m.runId,m.shipToCode).then(respond,e=>respond({ok:false,error:e.message}));
       return true;
     }
   });

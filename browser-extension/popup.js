@@ -62,10 +62,10 @@ async function render() {
   }
   const order = kind.value === 'order', create=kind.value==='create';
   orderLabel.hidden = !order;
-  documentTarget.textContent = create ? '新 Sales Order（默认送货地址）' : order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
+  documentTarget.textContent = create ? ('新 Sales Order（'+(cart?.shipToCode?.trim()?'Ship-to: '+cart.shipToCode.trim():'默认送货地址')+'）') : order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
   kind.disabled = orderNumber.disabled = running;
   start.textContent=create?'创建订单并填写':'开始自动填写';
-  start.disabled = pending || running || !captureId || !confirmWrite.checked || (create && (pendingCreation || !!cart?.shipToCode?.trim())) || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
+  start.disabled = pending || running || !captureId || !confirmWrite.checked || (create && pendingCreation) || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
   first.disabled = running;
   stop.hidden = !running;
   const report = fillReport;
