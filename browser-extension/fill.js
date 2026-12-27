@@ -440,6 +440,8 @@
       if(lines.some(l=>(l.type&&l.type!=='G/L Account')||(l.type==='G/L Account'&&(target.kind!=='order'||!glAccounts.has(l.number)||l.sku!=='GL:'+l.number||l.unit!=='CS'||l.project!=='CRV-GL'))||(l.project&&l.project!=='CRV-GL')))throw problem('crv_invalid','CRV 行或项目代码无效。');
       if (customer(scope) !== cartCustomer) throw problem('customer_mismatch', '报价单客户编号与购物车不匹配，或无法安全读取。');
       if (target.kind === 'order' && !dataRows(context.grid).every(row => blank(context,row))) throw problem('order_not_empty','测试模式只允许填写新空白订单。');
+      // Never rely on an order-wide empty flag alone: a virtualized BC grid
+      // can conceal existing rows. Keep a per-SKU duplicate guard before writes.
       const duplicates = lines.filter(line => rowsFor(line.sku).length);
       if (duplicates.length) throw problem('existing_item', '报价单已出现购物车 SKU ' + duplicates[0].sku + '，为防重复已停止。');
 
