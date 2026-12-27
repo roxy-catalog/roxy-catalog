@@ -407,7 +407,17 @@ async function creationGate(run, page) {
       u.pathname !== run.path || u.searchParams.get('company') !== run.company || (u.searchParams.get('tenant')||'')!==run.tenant ||
       !['9305','42'].includes(u.searchParams.get('page')) ||
       (page && u.searchParams.get('page') !== page)) throw Error(run.reason || '订单页面身份已改变。');
-  return (await chrome.windows.get(run.windowId)).focused;
+  const win=await chrome.windows.get(run.windowId);
+  if(win.state==='minimized')return false;
+  if(win.focused)return true;
+  // macOS action popups can make windows.get().focused false while the
+  // selected BC document remains visible. Verify the document directly.
+  const visible=await chrome.scripting.executeScript({
+    target:{tabId:run.tabId,frameIds:[0]},
+    func:()=>document.visibilityState==='visible'
+  }).catch(()=>[]);
+  const current=await chrome.tabs.get(run.tabId);
+  return creation===run&&!run.cancelled&&current.active&&current.url===tab.url&&visible[0]?.result===true;
 }
 async function creationReport(run, patch) {
   run.report = {...run.report,...patch,extensionVersion:chrome.runtime.getManifest().version};

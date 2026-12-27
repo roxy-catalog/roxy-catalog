@@ -8,7 +8,7 @@ const local={attemptedOrderSkus:[JSON.stringify([new URL(tab.url).origin,'/test/
 let writes=0,listener;
 const event={addListener(){}};
 global.importScripts=(...files)=>files.forEach(f=>vm.runInThisContext(read(f)));
-global.chrome={runtime:{id:'x',getURL:f=>f,onMessage:{addListener:f=>listener=f}},storage:{session:{get:async()=>({cart}),set:async()=>writes++},local:{get:async()=>local,set:async()=>writes++}},tabs:{onActivated:event,onUpdated:event,onRemoved:event,query:async()=>[tab],get:async()=>tab},windows:{onFocusChanged:event,get:async()=>({focused:true})},scripting:{executeScript:async()=>[{documentId:'d',result:state}]}};
+global.chrome={runtime:{getManifest:()=>({version:'0.4.9'}),id:'x',getURL:f=>f,onMessage:{addListener:f=>listener=f}},storage:{session:{get:async()=>({cart}),set:async()=>writes++},local:{get:async()=>local,set:async()=>writes++}},tabs:{onActivated:event,onUpdated:event,onRemoved:event,query:async()=>[tab],get:async()=>tab},windows:{onFocusChanged:event,get:async()=>({focused:true})},scripting:{executeScript:async()=>[{documentId:'d',result:state}]}};
 vm.runInThisContext(read('background.js'));
 (async()=>{
 tab.url=tab.url.replace('page=42','page=9305');
@@ -20,7 +20,13 @@ global.testRun=run;vm.runInThisContext('creation=testRun');
 let focused=false;
 chrome.windows.get=async()=>({focused});
 assert.equal(await creationGate(run,'9305'),false);
-focused=true;assert.equal(await creationGate(run,'9305'),true);
+chrome.scripting.executeScript=async()=>[{result:true}];
+assert.equal(await creationGate(run,'9305'),true);
+chrome.scripting.executeScript=async()=>[{result:false}];
+assert.equal(await creationGate(run,'9305'),false);
+chrome.windows.get=async()=>({focused:true,state:'minimized'});
+assert.equal(await creationGate(run,'9305'),false);
+chrome.windows.get=async()=>({focused:true});
 tab.active=false;await assert.rejects(creationGate(run,'9305'));
 tab.active=true;tab.url=tab.url.replace('company=Roxy','company=Other');
 await assert.rejects(creationGate(run,'9305'));
