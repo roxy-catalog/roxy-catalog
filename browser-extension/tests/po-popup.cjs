@@ -47,17 +47,23 @@ for(const file of ['crv.js','order-rules.js','popup.js','po.js','po-ui.js'])vm.r
  assert.equal(nodes.start.disabled,true);
  assert.equal(nodes.draftWarning.hidden,false);
  nodes.poImport.open=true;
- nodes.poFile.files=[{name:'next.csv',size:8,arrayBuffer:async()=>Buffer.from('ABC,1,CS')}];
- await nodes.poFile.onchange();
- assert.equal(nodes.poId.value,'');
- assert.equal(nodes.poAccount.value,'');
- assert.equal(nodes.poRows.value,'ABC,1,CS');
- assert.equal(nodes.scanConfirm.checked,false);
+ assert.equal(nodes.poManual.open,true);
+ for(const ext of ['csv','TSV','txt']){
+   const unsupported={name:'next.'+ext};
+   nodes.poFile.files=[unsupported];
+   await nodes.poFile.onchange();
+   nodes.poImport.ondrop({preventDefault(){},dataTransfer:{files:[unsupported]}});
+   assert.match(nodes.poNotice.textContent,/手动粘贴/);
+   assert.equal(nodes.poId.value,'PO-2');
+   assert.equal(nodes.poRows.value,'ITEM2,2,CS');
+ }
+ assert.doesNotMatch(read('popup.html'),/csv|tsv|txt/i);
  nodes.poReset.onclick();await ui.render();
  assert.equal(nodes.poRows.value,'');
+ assert.equal(nodes.poManual.open,false);
  assert.equal(nodes.poNumber.value,'TEST-1');
  assert.equal(nodes.confirm.checked,false);
  assert.deepEqual(calls,['ROXY_FILL_STATUS','ROXY_PO_STAGE']);
- console.log('PASS page switch, duplicate PO pages, stale number cleared, cancel restores confirmed preview');
+ console.log('PASS page switch, duplicate PO pages, unsupported files rejected, cancel restores confirmed preview');
  console.log('PASS popup mock, duplicate error, preview, confirm gate, no BC calls');
 })();

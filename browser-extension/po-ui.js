@@ -6,7 +6,7 @@
   panel.ontoggle=()=>{confirmWrite.checked=false;render();};
   el('poPrompt').onclick=async()=>{
     try{
-      await navigator.clipboard.writeText('请只从同一 PO 号码的采购单页面按原顺序提取每一条商品行。只输出三列 CSV，每行商品编号,数量,单位。使用供应商商品编号，保留前导零和字母，单位按原文。不要输出标题、价格、金额、说明或代码框。不可推测、换算、合并、遗漏。若任一字段不清楚或缺失，填 ?。若页面不全，输出 ?。');
+      await navigator.clipboard.writeText('请只从同一 PO 号码的采购单页面按原顺序提取每一条商品行。每行只输出商品编号、数量、单位，用空格分隔。使用供应商商品编号，保留前导零和字母，单位按原文。不要输出标题、价格、金额、说明或代码框。不可推测、换算、合并、遗漏。若任一字段不清楚或缺失，填 ?。若页面不全，输出 ?。');
       notice.textContent='已复制提取指令。把识别结果粘贴到明细框。';
     }catch{notice.textContent='复制失败，请按示例整理明细。';}
   };
@@ -14,6 +14,8 @@
   const pages=el('scanPage'),checked=el('scanConfirm'),apply=el('poApply');
   for(const control of [body,el('poAccount'),el('poId')])control.oninput=()=>{checked.checked=false;panel.hasDraft=true;};
   function resetFile(){
+    el('poManual').open=false;
+    el('poManualTitle').textContent='手动粘贴（备用）';
     source=scan=null;checked.checked=false;
     for(const id of ['poAccount','poId','poRows','poFile'])el(id).value='';
     for(const id of ['scanInfo','scanText','poNotice'])el(id).textContent='';
@@ -23,6 +25,11 @@
   el('poReset').onclick=()=>{resetFile();panel.open=false;confirmWrite.checked=false;render();};
   async function loadFile(f,page=1,switching=false){
     if(apply.disabled)return;
+    if(!f||!/[.](pdf|png|jpe?g|webp)$/i.test(f.name)){
+      file.value='';
+      notice.textContent='请一次选择一份 PDF 或一张照片，或展开手动粘贴。';
+      return;
+    }
     if(!switching && (source || body.value.trim()))resetFile();
     panel.hasDraft=true;confirmWrite.checked=false;
     scan=null;source=f;checked.checked=false;
@@ -33,28 +40,23 @@
     el('scanInfo').textContent=el('scanText').textContent='';
     if(!switching)el('pageLabel').hidden=true;
     try{
-      if(!f)throw Error('请一次选择一个文件。');
-      if(/[.](pdf|png|jpe?g|webp)$/i.test(f.name)){
-        notice.textContent='正在本机读取第 '+page+' 页，请保持弹窗打开…';
-        el('poId').value='';
-        scan=await readPOFile(f,page);
-        if(scan.pages>1){
-          pages.replaceChildren(...scan.labels.map((label,i)=>new Option(label,String(i+1))));
-          pages.value=String(page);el('pageLabel').hidden=false;
-        }
-        el('scanCheck').hidden=el('scanSource').hidden=false;
-        el('scanText').textContent=scan.text;
-        el('scanInfo').textContent=scan.note;
-        el('poId').value=scan.po;
-        body.value=scan.body;
-        if(scan.split){notice.textContent='同一 PO 号码出现在多页，禁止单页导入。请合并成一份三列表格后导入。';return;}
-        notice.textContent='当前仅导入第 '+page+' 页。跨页的同一张 PO 请先合并明细。';
-        return;
+      notice.textContent='正在本机读取第 '+page+' 页，请保持弹窗打开…';
+      el('poId').value='';
+      scan=await readPOFile(f,page);
+      if(scan.pages>1){
+        pages.replaceChildren(...scan.labels.map((label,i)=>new Option(label,String(i+1))));
+        pages.value=String(page);el('pageLabel').hidden=false;
       }
-      if(!/[.](csv|tsv|txt)$/i.test(f.name)||f.size>65536)throw Error('请使用 PDF、JPG、PNG、WebP 或 64 KB 以内的文字表格。');
-      body.value=new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer());
-      notice.textContent='已读取，请核对行数与原 PO。';
-    }catch(e){notice.textContent='读取失败，'+e.message;}
+      el('scanCheck').hidden=el('scanSource').hidden=false;
+      el('scanText').textContent=scan.text;
+      el('scanInfo').textContent=scan.note;
+      el('poId').value=scan.po;
+      body.value=scan.body;
+      el('poManualTitle').textContent='核对或编辑识别明细';
+      el('poManual').open=true;
+      if(scan.split){notice.textContent='同一 PO 号码出现在多页，禁止单页导入。请放弃本次导入，再手动粘贴合并后的明细。';return;}
+      notice.textContent='当前仅导入第 '+page+' 页。跨页的同一张 PO 请先合并明细。';
+    }catch(e){resetFile();el('poManual').open=true;notice.textContent='读取失败，可手动粘贴。'+e.message;}
     finally{el('poReset').disabled=false;file.value='';apply.disabled=file.disabled=pages.disabled=body.disabled=false;}
   }
   pages.onchange=()=>loadFile(source,Number(pages.value),true);
@@ -68,7 +70,7 @@
     if(apply.disabled)return;
     apply.disabled=file.disabled=pages.disabled=el('poReset').disabled=true;
     try{
-      if(scan?.split)throw Error('请合并相同 PO 的全部页面后导入。');
+      if(scan?.split)throw Error('请放弃本次导入，再手动粘贴合并后的明细。');
       const draft=roxyPO.parse(el('poAccount').value,el('poId').value,body.value);
       if(scan&&!checked.checked)throw Error('请先对照原单勾选核对确认。');
       if(scan?.tt && ((scan.count && draft.lines.length!==scan.count) ||
