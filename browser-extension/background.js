@@ -560,6 +560,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       const found=frames.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order');
       if(found.length!==1)throw Error('无法唯一识别 Sales Order 和 Lines。');
       const state=found[0].result;
+      if(!/^S\\d{5,15}$/.test(message.orderNumber||'')||state.documentNumber!==message.orderNumber)
+        throw Error('BC 当前订单编号与插件输入的订单编号不一致，停止核对。');
       if(state.orderStatus!=='open'||state.customerNumber!==cart.customerNumber)throw Error('订单不是 Open 或客户编号不匹配。');
       if(!Array.isArray(state.savedLines)||state.savedLines.length>=100)throw Error('商品行可能被截断，停止核对。');
       const matched=[],missing=[],conflicts=[];
