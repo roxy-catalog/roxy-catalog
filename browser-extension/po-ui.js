@@ -10,15 +10,41 @@
       notice.textContent='已复制提取指令。把识别结果粘贴到明细框。';
     }catch{notice.textContent='复制失败，请按示例整理明细。';}
   };
-  async function loadFile(f){
-    body.value='';el('poApply').disabled=true;
+  let scan=null,source=null;
+  const pages=el('scanPage'),checked=el('scanConfirm'),apply=el('poApply');
+  for(const control of [body,el('poAccount'),el('poId')])control.oninput=()=>{checked.checked=false;};
+  async function loadFile(f,page=1){
+    if(apply.disabled)return;
+    scan=null;source=f;checked.checked=false;
+    body.value='';apply.disabled=file.disabled=pages.disabled=body.disabled=true;
+    el('scanCheck').hidden=el('scanSource').hidden=true;
+    el('scanInfo').textContent=el('scanText').textContent='';
+    if(page===1)el('pageLabel').hidden=true;
     try{
-      if(!f||!/[.](csv|tsv|txt)$/i.test(f.name)||f.size>65536)throw Error('仅支持 64 KB 以内的 CSV、TSV、TXT。图片或 PDF 请先识别为文字。');
+      if(!f)throw Error('请一次选择一个文件。');
+      if(/[.](pdf|png|jpe?g|webp)$/i.test(f.name)){
+        notice.textContent='正在本机读取第 '+page+' 页，请保持弹窗打开…';
+        el('poId').value='';
+        scan=await readPOFile(f,page);
+        if(scan.pages>1){
+          pages.replaceChildren(...Array.from({length:scan.pages},(_,i)=>new Option('第 '+(i+1)+' 页',String(i+1))));
+          pages.value=String(page);el('pageLabel').hidden=false;
+        }
+        el('scanCheck').hidden=el('scanSource').hidden=false;
+        el('scanText').textContent=scan.text;
+        el('scanInfo').textContent=scan.note;
+        el('poId').value=scan.po;
+        body.value=scan.body;
+        notice.textContent='当前仅导入第 '+page+' 页。跨页的同一张 PO 请先合并明细。';
+        return;
+      }
+      if(!/[.](csv|tsv|txt)$/i.test(f.name)||f.size>65536)throw Error('请使用 PDF、JPG、PNG、WebP 或 64 KB 以内的文字表格。');
       body.value=new TextDecoder('utf-8',{fatal:true}).decode(await f.arrayBuffer());
       notice.textContent='已读取，请核对行数与原 PO。';
-    }catch(e){notice.textContent=e.message;}
-    finally{file.value='';el('poApply').disabled=false;}
+    }catch(e){notice.textContent='读取失败，'+e.message;}
+    finally{file.value='';apply.disabled=file.disabled=pages.disabled=body.disabled=false;}
   }
+  pages.onchange=()=>loadFile(source,Number(pages.value));
   file.onchange=()=>loadFile(file.files[0]);
   panel.ondragover=e=>e.preventDefault();
   panel.ondrop=e=>{
@@ -28,7 +54,12 @@
   el('poApply').onclick=async()=>{
     try{
       const draft=roxyPO.parse(el('poAccount').value,el('poId').value,body.value);
-      const result=await chrome.runtime.sendMessage({type:'ROXY_PO_STAGE',account:draft.customerNumber,po:draft.poNumber,text:body.value});
+      if(scan&&!checked.checked)throw Error('请先对照原单勾选核对确认。');
+      if(scan?.tt && ((scan.count && draft.lines.length!==scan.count) ||
+        (scan.qty && draft.lines.reduce((n,l)=>n+l.quantity,0)!==scan.qty)))throw Error('商品行数或数量合计不符，请核对原单。');
+      const store=scan?.tt && scan.city && scan.dept ? roxyOrderRules.stores.find(([code,name])=>
+        name.split(' / ')[0]===scan.city && code.endsWith(' 002')===(scan.dept==='Dairy'))?.[0]:'';
+      const result=await chrome.runtime.sendMessage({type:'ROXY_PO_STAGE',tt:!!scan?.tt,store,account:draft.customerNumber,po:draft.poNumber,text:body.value});
       if(!result?.ok)throw Error(result?.error||'导入失败。');
       kind.value='create';confirmWrite.checked=false;
       panel.open=false;notice.textContent='';

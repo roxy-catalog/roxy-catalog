@@ -23,17 +23,21 @@
   </style>
 </head>
 <body>
-  <h1>Roxy → BC 订单助手 v0.3.9</h1>
+  <h1>Roxy → BC 订单助手 v0.4.0</h1>
   <p id="reviewTarget" hidden role="status"></p>
   <button id="capture">读取 Catalog 购物车</button>
   <details id="poImport">
-    <summary>导入 PO 明细</summary>
+    <summary>导入 PO · PDF / 照片 / 表格</summary>
     <p>每次一张 PO。导入只替换插件预览，Catalog 购物车不变。</p>
     <label>BC 客户编号 <input id="poAccount" autocomplete="off"></label>
     <label>PO 号码 <input id="poId" autocomplete="off" placeholder="不含门店后缀"></label>
-    <small>按商品编号、数量、单位排列。可粘贴表格或拖入 CSV、TSV、TXT。图片或 PDF 需先转为文字。</small>
+    <small>拖入 PDF、JPG、PNG、WebP 或三列表格。本地识别，每次选一页。请保持弹窗打开。</small>
     <button id="poPrompt">复制给识别工具的提取指令</button>
-    <input id="poFile" type="file" accept=".csv,.txt,.tsv" aria-label="选择明细文件">
+    <input id="poFile" type="file" accept=".csv,.txt,.tsv,.jpg,.jpeg,.png,.webp,.pdf" aria-label="选择明细文件">
+    <label id="pageLabel" hidden>选择采购单页 <select id="scanPage"></select></label>
+    <p id="scanInfo" role="status"></p>
+    <details hidden id="scanSource"><summary>查看识别原文</summary><pre id="scanText" style="white-space:pre-wrap;max-height:160px;overflow:auto"></pre></details>
+    <label id="scanCheck" hidden><input id="scanConfirm" type="checkbox"> 已核对原单页、PO 号、商品、数量和单位。T&amp;T 模板按 CS 箱计算。</label>
     <textarea id="poRows" rows="6" style="width:100%;box-sizing:border-box" aria-label="PO 明细" placeholder="110055A,1,CS&#10;111565A,2,PCS"></textarea>
     <p id="poNotice" role="status"></p>
     <button id="poApply">检查并载入预览</button>
@@ -94,6 +98,9 @@
   <script src="order-rules.js"></script>
   <script src="popup.js"></script>
   <script src="po.js"></script>
+  <script src="vendor/tesseract.min.js"></script>
+  <script src="po-scan.js"></script>
+  <script src="po-reader.js"></script>
   <script src="po-ui.js"></script>
   <script src="diagnostics.js"></script>
 </body>

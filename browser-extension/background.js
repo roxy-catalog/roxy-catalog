@@ -612,6 +612,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     ordered(async()=>{
       if(active||creation)throw Error('任务执行中，请稍后导入。');
       const draft=roxyPO.parse(message.account,message.po,message.text);
+      if(message.tt===true){
+        draft.customerLabel='T&T';
+        if(message.store && roxyOrderRules.stores.some(([code])=>code===message.store))draft.shipToCode=message.store;
+      }
       await chrome.storage.session.set({cart:{...draft,captureId:crypto.randomUUID()},oneClickReview:null});
       return {ok:true};
     }).then(respond,e=>respond({ok:false,error:e.message}));
