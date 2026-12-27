@@ -192,3 +192,18 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if ((area === 'session' && (changes.cart || changes.fillReport || changes.creationReport || changes.oneClickReview)) || (area==='local'&&changes.crvRules)) render();
 });
 chrome.runtime.sendMessage({ type: 'ROXY_FILL_STATUS' }).catch(() => {}).finally(render);
+
+document.getElementById('reconcile').onclick=async()=>{
+  const output=document.getElementById('reconcileOutput');
+  output.textContent='正在只读核对 BC 商品行…';
+  try {
+    const result=await chrome.runtime.sendMessage({type:'ROXY_ORDER_RECONCILE'});
+    if(!result?.ok)throw Error(result?.error||'只读核对失败');
+    output.textContent='订单 '+result.number+' · 仅核对，不写入\n'+
+      '已匹配：'+(result.matched.join('、')||'无')+'\n'+
+      '缺少：'+(result.missing.join('、')||'无')+'\n'+
+      '冲突：'+(result.conflicts.join('、')||'无')+'\n'+
+      (result.unclassified.length?'CRV 未分类：'+result.unclassified.join('、')+'\n':'')+
+      '这是当前可见商品行的快照，不会自动续填。';
+  }catch(e){output.textContent='未核对：'+e.message;}
+};
