@@ -150,7 +150,13 @@ start.onclick = async () => {
       if(!window.confirm(request.orderNumber+'\n跳过已核对行：'+list(skip)+'\n仅续填：'+list(remaining)+'\n请确认已刷新 BC、清除筛选且全部订单行可见。确认继续？'))return;
       response=await chrome.runtime.sendMessage({...request,token});
     }
-    if(!response?.ok&&['ROXY_CREATE_START','ROXY_REVIEW_START'].includes(request.type)&&response?.repeat&&window.confirm('同样商品的上一张无 PO 订单 '+response.repeat.number+' 已完成商品填写。只有确实要创建独立的新订单才继续。确认新建另一张相同订单？')){
+    const prior=response?.deletedCandidate;
+    if(!response?.ok && prior && ['ROXY_CREATE_START','ROXY_REVIEW_START'].includes(request.type)){
+      const typed=window.prompt('同一购物车已有未完成订单 '+prior.number+'。插件无法自动确认删除。\n只有你已在 BC 删除该订单，才输入旧单号并确定新建一张订单。仍存在或不确定请取消。');
+      if(typed===null){set('已取消，保留原订单防重记录。');return;}
+      if(typed.trim().toUpperCase()!==prior.number)throw Error('单号不匹配，未新建。');
+      response=await chrome.runtime.sendMessage({...request,replacement:{...prior,typed:typed.trim().toUpperCase(),confirmed:true}});
+    }else if(!response?.ok&&['ROXY_CREATE_START','ROXY_REVIEW_START'].includes(request.type)&&response?.repeat&&window.confirm('同样商品的上一张无 PO 订单 '+response.repeat.number+' 已完成商品填写。只有确实要创建独立的新订单才继续。确认新建另一张相同订单？')){
       response=await chrome.runtime.sendMessage({...request,repeatReceiptId:response.repeat.id});
     }
     if (!response?.ok) throw Error(response?.error || '无法启动。');

@@ -124,6 +124,19 @@ async function receiptTable(){
   if(data!==undefined&&(data===null||typeof data!=='object'||Array.isArray(data)))throw Error('本机防重记录异常；停止创建，请先核对。');
   return data||{};
 }
+// A deleted order cannot be inferred from a filtered BC list. Require a
+// manual attestation for one exact unfinished cart, checked again before New.
+function deletionCandidate(old,identity){
+  if(identity.kind!=='cart'||old?.kind!=='cart'||!old.id||
+     !['review','created'].includes(old.state)||!/^S[0-9]{5,15}$/.test(old.number))return null;
+  return {key:identity.key,id:old.id,number:old.number,state:old.state};
+}
+function validateReplacement(old,identity,proof){
+  const expected=deletionCandidate(old,identity);
+  if(!expected || proof?.confirmed!==true || proof.typed!==expected.number ||
+     Object.keys(expected).some(k=>proof[k]!==expected[k]))
+    throw Error('旧订单编号或防重记录已变化，未新建。请重新读取购物车并核对。');
+}
 function duplicateReceiptError(record,identity){
   const detail=record.number?'已有订单 '+record.number:'此前已尝试创建，单号待核对';
   const error=Error((identity.kind==='po'?'该客户的 PO 已处理：':'相同购物车已经处理：')+detail+'。不要重复新建，请在 BC 核对原订单。');
@@ -132,6 +145,7 @@ function duplicateReceiptError(record,identity){
     // Never offer this for POs, incomplete fills, or uncertain creation.
     error.repeat={id:record.id,number:record.number};
   }
+  error.deletedCandidate=deletionCandidate(record,identity);
   return error;
 }
 async function saveReceipt(run,patch,extra={}){
@@ -153,11 +167,14 @@ async function reserveReceipt(run,existingNumber){
     await chrome.storage.local.set({[receiptStorage]:table});
     return;
   }
-  if(old){
+  if(run.replacement){
+    validateReplacement(old,{key:run.receiptKey,kind:run.receiptKind},run.replacement);
+    if((await chrome.storage.local.get('pendingCreation')).pendingCreation)throw Error('另一笔订单待核对。');
+  }else if(old){
     if(run.receiptKind!=='cart'||old.state!=='filled'||!old.number||old.id!==run.repeatReceiptId)throw duplicateReceiptError(old,{kind:run.receiptKind});
   }else if(run.repeatReceiptId)throw Error('先前购物车记录已改变。请重新核对。');
   const pending={id:run.id,customer:run.customer,company:run.company,shipToCode:run.shipToCode,captureId:run.captureId,receiptKey:run.receiptKey,receiptId:run.receiptId};
-  table[run.receiptKey]={id:run.receiptId,kind:run.receiptKind,state:'pending',createdAt:Date.now(),...(old?.number?{previousNumber:old.number}:{})};
+  table[run.receiptKey]={id:run.receiptId,kind:run.receiptKind,state:'pending',createdAt:Date.now(),...(run.replacement?{deletionConfirmedAt:Date.now()}:{}),...(old?.number?{previousNumber:old.number}:{})};
   // This single storage update precedes New: a lost response or worker restart
   // keeps BOTH the general unresolved lock and the stable PO/cart identity.
   await chrome.storage.local.set({[receiptStorage]:table,pendingCreation:pending});
@@ -402,7 +419,7 @@ async function prepareCreation(message, selectedTab, activateTarget) {
   const header=roxyOrderRules.resolve(cart,message,'create');
   const {shipToCode,externalDocumentNo}=header;
   if ((await chrome.storage.local.get('pendingCreation')).pendingCreation) throw Error('上一次创建结果待核对，禁止再次新建。');
-  if ((await chrome.storage.local.get('lastCreatedCaptureId')).lastCreatedCaptureId === cart.captureId) throw Error('此购物车已创建订单，禁止重复创建。');
+  if ((await chrome.storage.local.get('lastCreatedCaptureId')).lastCreatedCaptureId === cart.captureId) throw Error('此购物车已创建过订单。如已删除，请从 Catalog 重新读取后再核对旧单号。');
   const tab = selectedTab || (await chrome.tabs.query({active:true,currentWindow:true}))[0];
   const u = new URL(tab?.url || 'about:blank');
   if (!tab || (!selectedTab&&!tab.active) || u.origin !== 'https://businesscentral.dynamics.com' || !/\/Production\/?$/i.test(u.pathname) ||
@@ -410,10 +427,14 @@ async function prepareCreation(message, selectedTab, activateTarget) {
   const identity=await receiptIdentity(u,cart,header,message);
   const prior=(await receiptTable())[identity.key];
   const repeatReceiptId=message.repeatReceiptId||'';
-  if(prior&&(identity.kind!=='cart'||prior.state!=='filled'||!prior.number||prior.id!==repeatReceiptId))throw duplicateReceiptError(prior,identity);
+  const replacement=message.replacement;
+  if(replacement){
+    if(repeatReceiptId)throw Error('不能同时指定重复创建和删除后重建。');
+    validateReplacement(prior,identity,replacement);
+  }else if(prior&&(identity.kind!=='cart'||prior.state!=='filled'||!prior.number||prior.id!==repeatReceiptId))throw duplicateReceiptError(prior,identity);
   if(!prior&&repeatReceiptId)throw Error('先前购物车记录已改变，请重新确认。');
   if(activateTarget)await activateTarget();
-  const run = {id:crypto.randomUUID(),receiptKey:identity.key,receiptKind:identity.kind,receiptId:crypto.randomUUID(),repeatReceiptId,tabId:tab.id,windowId:tab.windowId,origin:u.origin,path:u.pathname,
+  const run = {id:crypto.randomUUID(),receiptKey:identity.key,receiptKind:identity.kind,receiptId:crypto.randomUUID(),repeatReceiptId,replacement,tabId:tab.id,windowId:tab.windowId,origin:u.origin,path:u.pathname,
     company:u.searchParams.get('company'),tenant:u.searchParams.get('tenant')||'',customer:cart.customerNumber,shipToCode,externalDocumentNo,customerKind:header.kind,poNumber:message.poNumber||'',storeNumber:message.storeNumber||'',crvRevision:crv.revision,captureId:cart.captureId,first:false,waiting:true};
   creation=run;
   try { await creationReport(run,{state:'running',stage:'等待 BC 回到前台',customer:run.customer}); }
@@ -626,10 +647,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     ordered(()=>catalogReview(sender)).then(respond,e=>respond({ok:false,error:e.message}));return true;
   }
   if(type==='ROXY_REVIEW_START'&&extensionReview(sender)){
-    ordered(()=>reviewCreation(message,sender)).then(run=>{respond({ok:true,needsFocus:true});launchCreation(run).catch(console.error);},e=>respond({ok:false,error:e.message,repeat:e.repeat}));return true;
+    ordered(()=>reviewCreation(message,sender)).then(run=>{respond({ok:true,needsFocus:true});launchCreation(run).catch(console.error);},e=>respond({ok:false,error:e.message,repeat:e.repeat,deletedCandidate:e.deletedCandidate}));return true;
   }
   if(extensionPopup(sender)&&type==='ROXY_CREATE_START'){
-    ordered(()=>prepareCreation(message)).then(run=>{respond({ok:true,needsFocus:true});launchCreation(run).catch(console.error);},e=>respond({ok:false,error:e.message,repeat:e.repeat}));
+    ordered(()=>prepareCreation(message)).then(run=>{respond({ok:true,needsFocus:true});launchCreation(run).catch(console.error);},e=>respond({ok:false,error:e.message,repeat:e.repeat,deletedCandidate:e.deletedCandidate}));
     return true;
   }
   if(extensionUI(sender)&&type==='ROXY_CREATE_UNLOCK'){
