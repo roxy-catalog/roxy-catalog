@@ -6,7 +6,7 @@ for(const [,id] of read('popup.html').matchAll(/ id="([^"]+)"/g)){
  nodes[id]={value:'',checked:false,children:[],append(el){this.children.push(el)},replaceChildren(){this.children=[]}};
 }
 const session={};const calls=[];
-const ui=vm.createContext({TextDecoder,Option:function(name,value){this.text=name;this.value=value;},URLSearchParams,location:{search:''},document:{getElementById:id=>nodes[id],createElement:()=>({})},
+const ui=vm.createContext({AbortController,setTimeout,clearTimeout,TextDecoder,Option:function(name,value){this.text=name;this.value=value;},URLSearchParams,location:{search:''},document:{getElementById:id=>nodes[id],createElement:()=>({})},
  chrome:{storage:{session:{get:async()=>session},local:{get:async()=>({})},onChanged:{addListener(){}}},
  runtime:{sendMessage:async req=>{
  calls.push(req.type);
@@ -64,6 +64,28 @@ for(const file of ['crv.js','order-rules.js','popup.js','po.js','po-ui.js'])vm.r
  assert.equal(nodes.poNumber.value,'TEST-1');
  assert.equal(nodes.confirm.checked,false);
  assert.deepEqual(calls,['ROXY_FILL_STATUS','ROXY_PO_STAGE']);
+ nodes.poImport.open=true;nodes.poAccount.value='00123';
+ nodes.poFile.files=[{name:'test.png'}];
+ ui.readPOFile=async()=>{throw Error('bad image')};
+ await nodes.poFile.onchange();
+ assert.equal(nodes.poAccount.value,'00123');
+ assert.equal(nodes.poManual.open,true);
+ assert.equal(nodes.poId.value,'');
+ let late;
+ ui.readPOFile=(f,page,progress)=>{progress('50%');return new Promise(resolve=>late=resolve)};
+ const waiting=nodes.poFile.onchange();
+ assert.equal(nodes.poNotice.textContent,'50%');
+ assert.equal(nodes.poCancel.hidden,false);
+ nodes.poCancel.onclick();await waiting;
+ late({body:'OLD 1 CS',po:'OLD'});await ui.render();
+ assert.equal(nodes.poRows.value,'');
+ assert.equal(nodes.poCancel.hidden,true);
+ assert.equal(nodes.poAccount.value,'00123');
+ nodes.poRows.value='NEW 1 CS';nodes.poId.value='MANUAL';
+ await nodes.poApply.onclick();
+ assert.equal(session.cart.poNumber,'MANUAL');
+ assert.equal(session.cart.lines[0].sku,'NEW');
+ console.log('PASS failure, progress, cancel, late result and manual fallback');
  console.log('PASS page switch, duplicate PO pages, unsupported files rejected, cancel restores confirmed preview');
  console.log('PASS popup mock, duplicate error, preview, confirm gate, no BC calls');
 })();

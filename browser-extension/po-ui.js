@@ -33,6 +33,11 @@
     if(!switching && (source || body.value.trim()))resetFile();
     panel.hasDraft=true;confirmWrite.checked=false;
     scan=null;source=f;checked.checked=false;
+    const controller=new AbortController();
+    const cancel=el('poCancel');
+    cancel.hidden=false;
+    cancel.onclick=()=>controller.abort(Error('已取消读取。'));
+    const timer=setTimeout(()=>controller.abort(Error('读取超时。')),90000);
     el('poReset').disabled=true;
     if(switching)el('poId').value='';
     body.value='';apply.disabled=file.disabled=pages.disabled=body.disabled=true;
@@ -42,7 +47,9 @@
     try{
       notice.textContent='正在本机读取第 '+page+' 页，请保持弹窗打开…';
       el('poId').value='';
-      scan=await readPOFile(f,page);
+      const progress=msg=>{if(!controller.signal.aborted)notice.textContent=msg;};
+      const aborted=new Promise((_,reject)=>controller.signal.addEventListener('abort',()=>reject(controller.signal.reason),{once:true}));
+      scan=await Promise.race([readPOFile(f,page,progress,controller.signal),aborted]);
       if(scan.pages>1){
         pages.replaceChildren(...scan.labels.map((label,i)=>new Option(label,String(i+1))));
         pages.value=String(page);el('pageLabel').hidden=false;
@@ -56,8 +63,18 @@
       el('poManual').open=true;
       if(scan.split){notice.textContent='同一 PO 号码出现在多页，禁止单页导入。请放弃本次导入，再手动粘贴合并后的明细。';return;}
       notice.textContent='当前仅导入第 '+page+' 页。跨页的同一张 PO 请先合并明细。';
-    }catch(e){resetFile();el('poManual').open=true;notice.textContent='读取失败，可手动粘贴。'+e.message;}
-    finally{el('poReset').disabled=false;file.value='';apply.disabled=file.disabled=pages.disabled=body.disabled=false;}
+    }catch(e){
+      const account=el('poAccount').value;
+      resetFile();
+      el('poAccount').value=account;
+      panel.hasDraft=true;
+      el('poManual').open=true;
+      notice.textContent=(controller.signal.aborted?e.message:'读取失败。')+'请重新选择文件或手动粘贴。';
+    }finally{
+      clearTimeout(timer);cancel.hidden=true;cancel.onclick=null;
+      el('poReset').disabled=false;file.value='';apply.disabled=file.disabled=pages.disabled=body.disabled=false;
+      render();
+    }
   }
   pages.onchange=()=>loadFile(source,Number(pages.value),true);
   file.onchange=()=>loadFile(file.files[0]);

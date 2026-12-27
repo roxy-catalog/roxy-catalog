@@ -1,16 +1,29 @@
 'use strict';
 (()=>{
   const path=name=>chrome.runtime.getURL('vendor/'+name);
-  async function recognize(canvas){
+  async function recognize(canvas,progress,signal){
+    signal?.throwIfAborted();
+    progress('正在加载本机识别引擎…');
     const worker=await Tesseract.createWorker('eng',1,{
       workerPath:path('worker.min.js'),workerBlobURL:false,
       corePath:path('tesseract-core-lstm.js'),langPath:path('eng.traineddata').replace('/eng.traineddata',''),
-      gzip:false,cacheMethod:'none'
+      gzip:false,cacheMethod:'none',
+      logger:event=>{
+        if(event.status==='recognizing text' && Number.isFinite(event.progress))
+          progress('本机文字识别 '+Math.round(100*event.progress)+'%');
+      }
     });
+    const stop=()=>worker.terminate();
+    signal?.addEventListener('abort',stop,{once:true});
     try{
+      signal?.throwIfAborted();
       await worker.setParameters({tessedit_pageseg_mode:'6'});
+      signal?.throwIfAborted();
       return (await worker.recognize(canvas)).data.text;
-    }finally{await worker.terminate();}
+     }finally{
+      signal?.removeEventListener('abort',stop);
+      await worker.terminate();
+    }
   }
   function surface(w,h){
     const scale=Math.min(3,2400/Math.max(w,h));
@@ -37,7 +50,8 @@
     const split=!!data.po && index.numbers.filter(n=>n===data.po).length>1;
     return {...data,split,pages:index.labels.length,labels:index.labels,text,pageNo};
   }
-  async function read(file,pageNo){
+  async function read(file,pageNo,progress=()=>{},signal){
+    signal?.throwIfAborted();
     if(file.size>20*1024*1024)throw Error('文件上限 20 MB。');
     let text='',ocr=true,pages=1;
     let index=indexes.get(file);
@@ -57,6 +71,8 @@
           const texts=[];
           let length=0;
           for(let i=1;i<=pages;i++){
+            signal?.throwIfAborted();
+            progress('正在读取 PDF 第 '+i+' / '+pages+' 页…');
             const sheet=await doc.getPage(i);
             const content=await pageText(sheet);
             length+=content.length;
@@ -74,7 +90,7 @@
           const v=page.getViewport({scale:1});
           const {canvas,ctx,scale}=surface(v.width,v.height);
           await page.render({canvasContext:ctx,viewport:page.getViewport({scale})}).promise;
-          text=await recognize(canvas);
+          text=await recognize(canvas,progress,signal);
         }
       }finally{await task.destroy();}
     }else{
@@ -82,7 +98,7 @@
       try{
         const {canvas,ctx}=surface(bitmap.width,bitmap.height);
         ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
-        text=await recognize(canvas);
+        text=await recognize(canvas,progress,signal);
       }finally{bitmap.close();}
     }
     if(!text.trim())throw Error('无法识别，请换清晰正面照片。');
