@@ -7,8 +7,8 @@ for(const [,id] of read('popup.html').matchAll(/ id="([^"]+)"/g)){
 }
 const session={};const calls=[];
 const ui=vm.createContext({AbortController,setTimeout,clearTimeout,TextDecoder,Option:function(name,value){this.text=name;this.value=value;},URLSearchParams,location:{search:''},document:{getElementById:id=>nodes[id],createElement:()=>({})},
- chrome:{windows:{getCurrent:async()=>({id:8})},storage:{session:{get:async()=>session,set:async patch=>Object.assign(session,patch),remove:async k=>delete session[k]},local:{get:async()=>({})},onChanged:{addListener(){}}},
- runtime:{sendMessage:async req=>{
+ chrome:{runtime:{getManifest:()=>({version:'0.4.9'})},windows:{getCurrent:async()=>({id:8})},storage:{session:{get:async()=>session,set:async patch=>Object.assign(session,patch),remove:async k=>delete session[k]},local:{get:async()=>({})},onChanged:{addListener(){}}},
+ runtime:{getManifest:()=>({version:'0.4.9'}),sendMessage:async req=>{
  calls.push(req.type);
  if(req.type==='ROXY_PO_STAGE')session.cart={...ui.roxyPO.parse(req.account,req.po,req.text),captureId:'new'};
  return {ok:true};

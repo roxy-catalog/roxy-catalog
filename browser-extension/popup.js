@@ -1,5 +1,7 @@
 'use strict';
 const status=document.getElementById('status');
+const installedVersion=chrome.runtime.getManifest().version;
+document.getElementById('extensionHeading').textContent='Roxy → BC 订单助手 v'+installedVersion;
 const reviewId=new URLSearchParams(location.search).get('review');
 const reviewMode=!!reviewId;
 const set=t=>status.textContent=t;
@@ -40,7 +42,7 @@ const orderLabel = document.getElementById('orderLabel'), documentTarget = docum
 const createOutput=document.getElementById('createOutput'), unlock=document.getElementById('unlock');
 if(reviewMode){
   document.body.style.width='min(620px, calc(100% - 40px))';document.body.style.margin='24px auto';
-  document.querySelector('h1').textContent='确认 BC 销售订单';
+  document.getElementById('extensionHeading').textContent='确认 BC 销售订单';
   kind.value='create';document.getElementById('capture').hidden=true;
   kind.closest('label').hidden=true;
   document.getElementById('reviewTarget').hidden=false;
@@ -86,7 +88,10 @@ async function render() {
   completedCrv=fillReport?.state==='done'&&!fillReport.crvAutomatic&&fillReport.crvPlan?.lines?.length?{number:fillReport.quote,lines:fillReport.crvPlan.lines}:null;
   crvCopyCompleted.hidden=!completedCrv||running;
   if(completedCrv)crvCopyCompleted.textContent='复制 '+completedCrv.number+' 的待添加 CRV';
-  createOutput.textContent = creationReport ? ['新建订单 · '+(creationReport.number || creationReport.customer),creationReport.stage,creationReport.error].filter(Boolean).join('\n') : '';
+  createOutput.textContent = creationReport ? ['上次新建记录 · '+(creationReport.extensionVersion?'v'+creationReport.extensionVersion:'旧版'),
+    '客户编号 · '+(creationReport.customer||'未知'),
+    creationReport.number?'订单编号 · '+creationReport.number:'',
+    creationReport.stage,creationReport.error].filter(Boolean).join('\n') : '';
   unlock.hidden = !pendingCreation || running;
   if (captureId !== cart?.captureId) {
     confirmWrite.checked = false;

@@ -410,7 +410,7 @@ async function creationGate(run, page) {
   return (await chrome.windows.get(run.windowId)).focused;
 }
 async function creationReport(run, patch) {
-  run.report = {...run.report,...patch};
+  run.report = {...run.report,...patch,extensionVersion:chrome.runtime.getManifest().version};
   await chrome.storage.session.set({ creationReport: run.report });
 }
 async function prepareCreation(message, selectedTab, activateTarget) {
