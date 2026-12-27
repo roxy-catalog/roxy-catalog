@@ -25,9 +25,19 @@
   };
   const newForm=()=>one(all(document,'form').filter(f=>/^(新建\s*-\s*Sales Order|New\s*-\s*Sales Order)$/i.test(clean(f.getAttribute('aria-label')))));
   function listNew(){
-    const forms=all(document,'form').filter(f=>upper(f.getAttribute('aria-label'))==='SALES ORDERS');
+    const url=new URL(location.href);
+    if(!production()||url.searchParams.get('page')!=='9305')return null;
+    const listNames=['SALES ORDERS','销售订单','销售订单列表','銷售訂單'];
+    const forms=all(document,'form').filter(f=>listNames.includes(upper(f.getAttribute('aria-label')).replace(/[:：]$/,'')));
     if(forms.length!==1||newForm())return null;
-    return one(all(forms[0],'[role="menuitem"]').filter(e=>['NEW','新建'].includes(upper(e.innerText))&&!e.closest('[aria-disabled="true"]')));
+    const form=forms[0];
+    const candidates=all(form,'[role="menuitem"],button,[role="button"],a').filter(e=>{
+      if(e.matches(':disabled')||e.closest('[aria-disabled="true"],[inert]'))return false;
+      const labels=[e.innerText,e.getAttribute('aria-label'),e.getAttribute('title')].map(upper).filter(Boolean);
+      return labels.some(v=>['NEW','新建','新增','新增訂單','新建订单'].includes(v)) &&
+        !e.querySelector('button,[role="menuitem"],[role="button"],a');
+    });
+    return one(candidates);
   }
   function totalZero(form){return text(control(form,'Total Item Lines Entered'))==='0';}
   function shippingControl(form){return control(form,'Ship-to')||one(all(form,'select').filter(e=>upper((e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>document.getElementById(id)?.textContent||'').join(' '))==='SHIP-TO'));}
