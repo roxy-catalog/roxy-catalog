@@ -405,7 +405,7 @@ async function packagedReview(){
       try{
         let html=fixture(mode).replace('<h1>Sales Quote</h1><h2>Q00000109</h2>','<h1>Sales Order</h1><h2>S12345678 ∙ Test Customer</h2><span id="statuslbl">Status</span><span id="statusee">Open</span>')
           .replace("let model = [{ type: 'Item', item: existing, description: 'Existing product', qty: '1', unit: 'CS' }, {}, {}, {}];","let model = [{}, {}, {}, {}];");
-        await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:html}));
+        await page.route('**/*',route=>route.fulfill({contentType:'text/html; charset=utf-8',body:html}));
         await page.goto(shellUrl);
         await page.evaluate(()=>{window.chrome={runtime:{onMessage:{addListener(){}}}}});
         await page.addScriptTag({path:extensionScript});
@@ -415,7 +415,7 @@ async function packagedReview(){
           const run=await window.roxyQuoteFill.fill(lines,'100139',async()=>true,()=>{},()=>false,{waitMs:1000,stableMs:45,pollMs:10},undefined,'S01',{kind:'order',number:'S12345678'});
           return {inspect,run,after:window.readFixture()};
         });
-        assert.equal(result.inspect.projectReadable,true);
+        assert.equal(result.inspect.projectReadable,true,JSON.stringify(result));
         assert.equal(result.run.ok,mode==='crv',JSON.stringify(result));
         if(mode==='crv'){
           assert.equal(result.run.completed,2);
