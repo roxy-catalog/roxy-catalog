@@ -63,7 +63,14 @@
   function inspect(){
     if(!production())return {readOnly:true,listReady:false,blankReady:false};
     const form=newForm(),s=state(form);
-    return {readOnly:true,listReady:Boolean(listNew()),blankReady:Boolean(s&& !s.number&&!s.customer&&s.open&&s.zero&&s.defaultShip),
+    const buttons=all(document,'button,[role="button"],[role="menuitem"],a').filter(e=>
+      [e.innerText,e.getAttribute('aria-label'),e.getAttribute('title')].some(v=>['NEW','新建','新增','新增訂單','新建订单'].includes(upper(v))));
+    return {readOnly:true,listReady:Boolean(listNew()),listProbe:{
+      page: new URL(location.href).searchParams.get('page')==='9305',
+      newButtons:buttons.length,
+      toolbarButtons:buttons.filter(e=>!!e.closest('[role="toolbar"],.ms-nav-commandbar,.ms-nav-command-bar')).length,
+      forms:all(document,'form').filter(f=>['SALES ORDERS','销售订单','销售订单列表','銷售訂單'].includes(upper(f.getAttribute('aria-label')).replace(/[:：]$/,''))).length
+    },blankReady:Boolean(s&& !s.number&&!s.customer&&s.open&&s.zero&&s.defaultShip),
       number:s?.number||null,customerPresent:!!s?.customer,open:!!s?.open,zero:!!s?.zero,defaultShip:!!s?.defaultShip};
   }
   function click(target){

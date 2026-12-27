@@ -505,14 +505,16 @@ async function launchCreation(run) {
     }
     if(!focused)throw Error('BC 窗口未获得焦点。请切回 BC 后重试。');
     run.waiting=false;
-    let list=[];
+    let list=[],probes=[];
     for(let i=0;i<40;i++){
       if(!await creationGate(run,'9305'))throw Error('BC 未在前台。');
-      list=(await creationFrames(run).catch(()=>[])).filter(f=>f.documentId && f.result?.listReady);
+      const frames=await creationFrames(run).catch(()=>[]);
+      probes=frames.map(f=>f.result?.listProbe).filter(Boolean);
+      list=frames.filter(f=>f.documentId && f.result?.listReady);
       if(list.length)break;
       await pause(250);
     }
-    if(list.length!==1) throw Error('没有唯一的 Sales Orders 新建按钮。');
+    if(list.length!==1) throw Error('没有唯一的 Sales Orders 新建按钮。只读诊断 '+JSON.stringify(probes.slice(0,8))+'。请复制此信息。');
     run.documentId=list[0].documentId;
     if(!await creationGate(run,'9305')) throw Error('BC 未在前台。');
     // Persist BEFORE the first mutation. A lost response or worker restart cannot replay New.
