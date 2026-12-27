@@ -58,7 +58,7 @@ const crvText=document.getElementById('crvRules'), crvSave=document.getElementBy
 
 const stages = {
   foreground: '等待 BC 回到前台', preflight: '预检', empty_row: '寻找空白行', type: '检查商品类型', item_lookup: '查找商品',
-  selection: '核对商品选择', unit: '核对单位', quantity: '填写并校验数量', readback: '读取 BC 已保存的商品行', verified: '当前行已核对', done: '填写完成'
+  selection: '核对商品选择', project:'核对 CRV-GL 项目代码', unit: '核对单位', quantity: '填写并校验数量', readback: '读取 BC 已保存的商品行', verified: '当前行已核对', done: '填写完成'
 };
 
 async function render() {
@@ -78,12 +78,13 @@ async function render() {
   crvPreview.textContent=crvError||(!cart?.ok?'请先读取购物车。':[
     ...(crvCurrent?.lines||[]).map(l=>'CRV · G/L Account '+l.account+' × '+l.quantity+' CS ('+l.sources.join('、')+')'),
     crvCurrent?.missing.length?'尚未分类 '+crvCurrent.missing.length+' 个 SKU（不会猜测 CRV）：'+crvCurrent.missing.join('、'):'',
-    !crvCurrent?.lines.length?'无已配置 CRV 附加行。':'CRV 行暂不自动写入 BC；商品完成后按预览手工添加，并核对 Project Code 和 BC 价格。'
+    !crvCurrent?.lines.length?'无已配置 CRV 附加行。':(kind.value==='quote'?'报价单测试仍只填商品；CRV 需手工核对。':'已配置 CRV 将自动添加 G/L Account 行，并核对对应商品及 CRV 的 CRV-GL 项目代码；价格沿用 BC。')
   ].filter(Boolean).join('\n'));
-  crvCopy.hidden=!crvCurrent?.lines?.length||!!crvError||dirty;
+  crvCopy.hidden=kind.value!=='quote'||!crvCurrent?.lines?.length||!!crvError||dirty;
+  document.getElementById('crvConfirm').textContent=kind.value==='quote'?'（报价单 CRV 行需手工添加）':'（已配置 CRV 自动录入；未分类商品仍需核对）';
   crvText.disabled=crvSave.disabled=fillReport?.state==='running'||creationReport?.state==='running';
   const running = fillReport?.state === 'running' || creationReport?.state === 'running';
-  completedCrv=fillReport?.state==='done'&&fillReport.crvPlan?.lines?.length?{number:fillReport.quote,lines:fillReport.crvPlan.lines}:null;
+  completedCrv=fillReport?.state==='done'&&!fillReport.crvAutomatic&&fillReport.crvPlan?.lines?.length?{number:fillReport.quote,lines:fillReport.crvPlan.lines}:null;
   crvCopyCompleted.hidden=!completedCrv||running;
   if(completedCrv)crvCopyCompleted.textContent='复制 '+completedCrv.number+' 的待添加 CRV';
   createOutput.textContent = creationReport ? ['新建订单 · '+(creationReport.number || creationReport.customer),creationReport.stage,creationReport.error].filter(Boolean).join('\n') : '';
@@ -130,7 +131,8 @@ async function render() {
     prefix + ' · ' + report.completed + '/' + report.total + ' 行已核对',
     report.sku && [report.sku, stages[report.stage]].filter(Boolean).join(' · '),
     report.error,
-    report.state==='done'&&report.crvPlan?.lines?.length?'商品已核对；仍需手工添加 CRV '+report.crvPlan.lines.map(l=>l.account+' × '+l.quantity+' CS').join('、'):'',
+    report.state==='done'&&report.crvPlan?.lines?.length?(report.crvAutomatic?'商品及已配置 CRV 均已核对：':'商品已核对；仍需手工添加 CRV ')+report.crvPlan.lines.map(l=>l.account+' × '+l.quantity+' CS').join('、'):'',
+    report.state==='done'&&report.crvPlan?.missing?.length?'未分类 SKU（CRV 待核对）：'+report.crvPlan.missing.join('、'):'',
     report.code && '错误代码 ' + report.code,
     report.attempted?.length && report.state !== 'done' && '有可能已写入的 SKU · ' + report.attempted.join('、') + '。请先在 BC 核对。'
   ].filter(Boolean).join('\n');

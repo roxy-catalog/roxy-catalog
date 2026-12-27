@@ -17,6 +17,10 @@
     quantity: ['quantity', 'qty.', '数量'],
     unit: ['unit of measure code', 'unit of measure', 'uom', '单位', '计量单位代码']
   };
+  const projectAliases={project:['project code','project no.','项目代码','项目编号']};
+  const glAccounts=new Set(['2013','2015','2016','2017','2018']);
+  const lineType=line=>line.type==='G/L Account'?'G/L ACCOUNT':'ITEM';
+  const lineNumber=line=>line.type==='G/L Account'?line.number:line.sku;
   const clean = value => String(value ?? '').replace(/[\s\u200b]+/g, ' ').trim();
   const key = value => clean(value).toUpperCase();
   const visible = el => Boolean(el?.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden' &&
@@ -95,7 +99,9 @@
       grid: table.closest(gridSelector) || table,
       fields: columns(table, aliases)
     })).filter(entry => entry.fields);
-    return one(candidates);
+    const found=one(candidates);
+    if(found){const project=columns(found.table,projectAliases);if(project)Object.assign(found.fields,project);}
+    return found;
   }
 
   function dataRows(grid) {
@@ -107,10 +113,10 @@
     return Object.fromEntries(Object.entries(fields).map(([field, head]) => [field, value(cell(row, head))]));
   }
 
-  function blank(context, row) {
+  function blank(context, row, intendedType='ITEM') {
     const { item, type, description, quantity, unit } = readRow(context, row);
     return item === '' && description === '' && unit === '' &&
-      (quantity === '' || /^0(?:[.,]0+)?$/.test(quantity || '')) && (type === '' || key(type) === 'ITEM');
+      (quantity === '' || /^0(?:[.,]0+)?$/.test(quantity || '')) && (type === '' || key(type) === 'ITEM'|| key(type)===intendedType);
   }
 
   function customer(scope) {
@@ -182,6 +188,7 @@
       customerName:exactHeader(scope,'Customer Name'),
       externalDocumentNo:exactHeader(scope,'External Document No.'),
       ready: Boolean(context),
+      projectReadable:Boolean(context?.fields.project),
       blankRows: context ? dataRows(context.grid).filter(row => blank(context, row)).length : 0,
       shipping: shipping(scope),
       childIframeCount: document.querySelectorAll('iframe').length,
@@ -203,7 +210,7 @@
     if (!shippingMatches(scope, expectedShipTo)) return { state: 'ship_to_unverified' };
     if(expectedExternalDoc&&exactHeader(scope,'External Document No.')!==expectedExternalDoc)return {state:'external_doc_unverified'};
     if(expectedCustomerName&&exactHeader(scope,'Customer Name')!==expectedCustomerName)return {state:'customer_name_unverified'};
-    const rows = dataRows(context.grid).filter(row => key(readRow(context, row).item) === key(line.sku));
+    const rows = dataRows(context.grid).filter(row => {const data=readRow(context,row);return key(data.item)===key(lineNumber(line))&&key(data.type)===lineType(line);});
     if (rows.length > 1) return { state: 'duplicate' };
     if (!rows.length) return { state: 'not_visible' };
     const quantityCell = cell(rows[0], context.fields.quantity);
@@ -212,8 +219,8 @@
       input.getAttribute('aria-disabled') !== 'true')) return { state: 'unavailable' };
     const saved = readRow(context, rows[0]);
     const quantity = numericQuantity(saved.quantity);
-    const matches = key(saved.type) === 'ITEM' && saved.description && quantity === line.quantity && key(saved.unit) === key(line.unit);
-    return matches ? { state: 'verified' } : { state: 'mismatch', quantity, unitMatches: key(saved.unit) === key(line.unit) };
+    const matches = key(saved.type) === lineType(line) && saved.description && quantity === line.quantity && key(saved.unit) === key(line.unit)&&(!line.project||key(saved.project)===key(line.project));
+    return matches ? { state: 'verified' } : { state: 'mismatch', quantity, unitMatches: key(saved.unit) === key(line.unit),projectMatches:!line.project||key(saved.project)===key(line.project) };
   }
 
   function itemPickerTable(table) {
@@ -226,6 +233,12 @@
     return columns(table, { code: ['code', 'unit of measure code', '代码', '计量单位代码'], description: aliases.description })?.code || null;
   }
 
+  function accountPickerTable(table){
+    return (columns(table,{number:aliases.item,name:['name','description','名称','描述']})||{}).number||null;
+  }
+  function projectPickerTable(table){
+    return (columns(table,{code:['code','no.','project code','project no.','代码','编号'],name:['name','description','名称','描述']})||{}).code||null;
+  }
   function pickers(context, field, input) {
     const roots = new Set();
     const linkIds = ['aria-controls', 'aria-owns'].flatMap(name => (input.getAttribute(name) || '').split(/\s+/)).filter(Boolean);
@@ -236,7 +249,7 @@
     // BC's item lookup has a separate seven-column table plus a virtualized row container.
     const tables = shown(document, 'table').filter(table => !context.grid.contains(table));
     const matching = tables.map(table => {
-      const head = (field === 'item' ? itemPickerTable : unitPickerTable)(table);
+      const head = (field==='account'?accountPickerTable:field==='project'?projectPickerTable:field==='item'?itemPickerTable:unitPickerTable)(table);
       return head && { root: table.closest(gridSelector) || table, head };
     }).filter(Boolean);
     if (roots.size) {
@@ -244,7 +257,9 @@
       return linked.length ? linked : [...roots].filter(root => root.matches('[role="listbox"]'))
         .map(root => ({ root, head: null }));
     }
-    return matching;
+    // Accounting and project selectors must be linked to the exact current editor.
+    // Never search an unrelated grid or accept typed text without an exact match.
+    return ['account','project'].includes(field)?[]:matching;
   }
 
   function optionsFor(picker, expected) {
@@ -368,10 +383,10 @@
       return row.isConnected && editor(cell(row, context.fields[field])) === input && document.activeElement === input;
     }
 
-    async function choose(row, field, input, expected, sku) {
-      if (pickers(context, field, input).length) throw problem('lookup_already_open', '请先关闭当前下拉列表。');
+    async function choose(row, field, input, expected, sku, pickerField=field, intendedType='ITEM') {
+      if (pickers(context, pickerField, input).length) throw problem('lookup_already_open', '请先关闭当前下拉列表。');
       await guarded(() => {
-        if (!owned(row, field, input) || (field === 'item' && !blank(context, row))) {
+        if (!owned(row, field, input) || (field === 'item' && !blank(context, row,intendedType))) {
           throw problem('row_changed', '下拉输入框已离开当前待填行。');
         }
         setInput(input, expected);
@@ -383,7 +398,7 @@
           if (!owned(row, field, input) || key(input.value) !== key(expected)) {
             throw problem('lookup_focus_lost', '下拉列表已失去当前输入框的焦点。');
           }
-          const active = pickers(context, field, input);
+          const active = pickers(context, pickerField, input);
           if (active.length > 1) throw problem('lookup_ambiguous', '存在多个下拉列表。');
           if (!active.length || active[0].root.closest('[aria-busy="true"]') ||
             shown(active[0].root, '[aria-busy="true"]').length) return null;
@@ -397,7 +412,7 @@
         throw error;
       }
       await guarded(() => {
-        const active = one(pickers(context, field, input));
+        const active = one(pickers(context, pickerField, input));
         if (!owned(row, field, input) || active?.root !== matched.picker ||
           one(optionsFor(active, expected)) !== matched.option) {
           throw problem('lookup_changed', '下拉选项在选择前发生变化。');
@@ -406,12 +421,16 @@
       }, sku);
     }
 
+    const bySku=new Map(lines.map(l=>[l.sku,l]));
     function rowsFor(sku) {
-      return dataRows(context.grid).filter(row => key(readRow(context, row).item) === key(sku));
+      const line=bySku.get(sku);if(!line)return [];
+      return dataRows(context.grid).filter(row=>{const data=readRow(context,row);return key(data.item)===key(lineNumber(line))&&key(data.type)===lineType(line);});
     }
 
     try {
       check();
+      if(lines.some(l=>l.project)&&!context.fields.project)throw problem('project_column_missing','无法识别唯一 Project Code 列。');
+      if(lines.some(l=>(l.type&&l.type!=='G/L Account')||(l.type==='G/L Account'&&(target.kind!=='order'||!glAccounts.has(l.number)||l.sku!=='GL:'+l.number||l.unit!=='CS'||l.project!=='CRV-GL'))||(l.project&&l.project!=='CRV-GL')))throw problem('crv_invalid','CRV 行或项目代码无效。');
       if (customer(scope) !== cartCustomer) throw problem('customer_mismatch', '报价单客户编号与购物车不匹配，或无法安全读取。');
       if (target.kind === 'order' && !dataRows(context.grid).every(row => blank(context,row))) throw problem('order_not_empty','测试模式只允许填写新空白订单。');
       const duplicates = lines.filter(line => rowsFor(line.sku).length);
@@ -419,6 +438,7 @@
 
       for (const line of lines) {
         current = line.sku;
+        const intendedType=lineType(line),pickerField=intendedType==='G/L ACCOUNT'?'account':'item';
         stage = 'empty_row';
         await report({ stage, completed, sku: current });
         check();
@@ -444,15 +464,15 @@
         }
 
         stage = 'type';
-        if (key(readRow(context, row).type) !== 'ITEM') {
+        if (key(readRow(context, row).type) !== intendedType) {
           await guarded(() => {
             if (!blank(context, row)) throw problem('row_changed', '目标商品行已非空白。');
             const input = beginEditor(row, 'type');
             if (!input || !owned(row, 'type', input)) throw problem('type_editor', '找不到 Type 编辑控件。');
             const itemOption = input instanceof HTMLSelectElement
-              ? one([...input.options].filter(option => key(option.text) === 'ITEM')) : null;
-            if (input instanceof HTMLSelectElement && !itemOption) throw problem('type_editor', 'Type 列没有唯一 Item 选项。');
-            setInput(input, itemOption ? itemOption.value : 'Item');
+              ? one([...input.options].filter(option => !option.disabled&&key(option.text) === intendedType)) : null;
+            if (input instanceof HTMLSelectElement && !itemOption) throw problem('type_editor', 'Type 列没有唯一所需类型选项。');
+            setInput(input, itemOption ? itemOption.value : intendedType==='ITEM'?'Item':'G/L Account');
             input.dispatchEvent(new Event('change', { bubbles: true }));
           }, current);
         }
@@ -460,24 +480,24 @@
         stage = 'item_lookup';
         await report({ stage, completed, sku: current });
         const itemInput = await guarded(() => {
-          if (!blank(context, row)) throw problem('row_changed', '目标商品行已非空白。');
+          if (!blank(context, row,intendedType)) throw problem('row_changed', '目标商品行已非空白。');
           const input = beginEditor(row, 'item');
           const type = readRow(context, row).type;
           const typeEditor = editor(cell(row, context.fields.type));
           const selectedText = typeEditor instanceof HTMLSelectElement ? typeEditor.selectedOptions[0]?.text : '';
-          if (!input || (key(type) !== 'ITEM' && key(selectedText) !== 'ITEM')) {
-            throw problem('type_unverified', '无法确认 Type 已设为 Item 或找到 No. 编辑控件。');
+          if (!input || (key(type) !== intendedType && key(selectedText) !== intendedType)) {
+            throw problem('type_unverified', '无法确认 Type 或找到 No. 编辑控件。');
           }
           return input;
         }, current);
-        await choose(row, 'item', itemInput, current, current);
+        await choose(row, 'item', itemInput, lineNumber(line), current,pickerField,intendedType);
 
         stage = 'selection';
         const selected = await until(() => {
           const accepted = one(rowsFor(current));
           const description = accepted && readRow(context, accepted).description;
           const unit = accepted && readRow(context, accepted).unit;
-          return description && unit && !pickers(context, 'item', itemInput).length
+          return description && (unit||intendedType==='G/L ACCOUNT') && !pickers(context, pickerField, itemInput).length
             ? { fingerprint: JSON.stringify([description, unit]), row: accepted } : null;
         }, 'selection_unverified', 'BC 未确认商品选择。No.、新描述、默认单位或下拉关闭状态不完整。', () => one(rowsFor(current)));
 
@@ -507,11 +527,38 @@
           }, 'unit_unverified', 'BC 没有接受购物车单位。', () => one(rowsFor(current)));
         }
 
+        if(line.project){
+          stage='project';
+          await report({stage,completed,sku:current});
+          const found=one(rowsFor(current));
+          if(!found)throw problem('row_changed','无法确认待写 Project Code 的目标行。');
+          const existing=key(readRow(context,found).project);
+          if(existing&&existing!==key(line.project))throw problem('project_existing','BC 已有不同 Project Code，不覆盖。');
+          if(existing!==key(line.project)){
+            const input=await guarded(()=>{
+              if(one(rowsFor(current))!==found)throw problem('row_changed','Project Code 目标行已变更。');
+              return beginEditor(found,'project');
+            },current);
+            if(!input)throw problem('project_editor','Project Code 不可编辑。');
+            if(input instanceof HTMLSelectElement){
+              await guarded(()=>{
+                const option=one([...input.options].filter(o=>!o.disabled&&(key(o.text)===key(line.project)||key(o.value)===key(line.project))));
+                if(!option||!owned(found,'project',input))throw problem('project_no_match','Project Code 无唯一精确匹配。');
+                setInput(input,option.value);input.dispatchEvent(new Event('change',{bubbles:true}));
+              },current);
+            }else await choose(found,'project',input,line.project,current);
+            await until(()=>{
+              const row=one(rowsFor(current));
+              return row&&key(readRow(context,row).project)===key(line.project)&&!pickers(context,'project',input).length?{fingerprint:key(line.project)}:null;
+            },'project_unverified','BC 未确认 CRV-GL Project Code。',()=>one(rowsFor(current)));
+          }
+        }
+
         stage = 'quantity';
         await report({ stage, completed, sku: current });
         const input = await guarded(() => {
           const found = one(rowsFor(current));
-          if (!found || key(readRow(context, found).unit) !== key(line.unit)) throw problem('row_changed', '写数量前无法确认商品和单位。');
+          if (!found || key(readRow(context, found).unit) !== key(line.unit) || (line.project&&key(readRow(context,found).project)!==key(line.project))) throw problem('row_changed', '写数量前无法确认商品和单位。');
           const quantity = beginEditor(found, 'quantity');
           if (!quantity || !owned(found, 'quantity', quantity)) throw problem('quantity_editor', '数量列不可编辑。');
           enterQuantity(quantity, line.quantity);
@@ -556,11 +603,11 @@
             if (!found) return null;
             const data = readRow(context, found);
             // A read-only cell after leaving the row is stronger evidence than our own input value.
-            const displayQty = !editor(cell(found, context.fields.quantity));
+            const displayQty = !editor(cell(found, context.fields.quantity))&&(!line.project||!editor(cell(found,context.fields.project)));
             const recorded = numericQuantity(data.quantity) === line.quantity;
             const busy = shown(scope, '[aria-busy="true"],[role="status"],[aria-live]').some(node =>
               node.getAttribute('aria-busy') === 'true' || /^(saving|not saved|正在保存|未保存)[.…]*$/i.test(clean(node.innerText)));
-            return displayQty && recorded && !busy && data.description && key(data.type) === 'ITEM' && key(data.unit) === key(line.unit)
+            return displayQty && recorded && !busy && data.description && key(data.type) === intendedType && key(data.unit) === key(line.unit) && (!line.project||key(data.project)===key(line.project))
               ? { fingerprint: JSON.stringify(data) } : null;
           }, 'quantity_unverified', '未能在退出商品行后确认数量、单位和 BC 校验结果。', () => one(rowsFor(current)));
         } catch (error) {
@@ -572,7 +619,8 @@
           if (receipt?.state === 'mismatch') {
             const saved = receipt.quantity === null ? '空白' : String(receipt.quantity);
             const unit = receipt.unitMatches ? '' : '，单位也与购物车不一致';
-            throw problem('saved_line_mismatch', '独立只读视图读回数量 ' + saved + unit + '。已停止，请核对该行。');
+            const project=receipt.projectMatches===false?'，Project Code 不一致':'';
+            throw problem('saved_line_mismatch', '独立只读视图读回数量 ' + saved + unit + project + '。已停止，请核对该行。');
           }
           if (receipt?.state !== 'verified') {
             throw problem('readback_unverified', '独立只读视图未能唯一核对已保存行。请先在 BC 查看，勿重填。');

@@ -41,6 +41,13 @@
     }
     return {lines:[...byAccount.values()].sort((a,b)=>a.account.localeCompare(b.account)),missing,errors};
   }
+  // Configured accounts are appended after the goods; assign the confirmed
+  // CRV-GL project only to the mapped goods and associated G/L rows.
+  function orderLines(items,planned){
+    if(planned.errors.length)throw Error(planned.errors.join('；'));
+    const mapped=new Set(planned.lines.flatMap(l=>l.sources));
+    return [...items.map(l=>mapped.has(l.sku)?{...l,project:'CRV-GL'}:l),...planned.lines.map(l=>({sku:'GL:'+l.account,number:l.account,type:'G/L Account',quantity:l.quantity,unit:'CS',project:'CRV-GL'}))];
+  }
   function tsv(lines){return lines.map(l=>[l.type,'',l.account,'',l.quantity,l.unit].join('\t')).join('\n');}
-  globalThis.roxyCrv={canonical,plan,tsv};
+  globalThis.roxyCrv={canonical,plan,orderLines,tsv};
 })();

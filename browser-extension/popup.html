@@ -48,7 +48,7 @@
     <p id="headerPreview" role="status" style="white-space:pre-wrap"></p>
   </div>
   <label id="orderLabel" hidden>当前订单编号<input id="orderNumber" maxlength="16" placeholder="S00000000" autocomplete="off"></label>
-  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行，我已核对单头字段及 CRV 预览（CRV 行需手工添加）。自动新建模式会创建订单并选择上述送货地址；BC 可能自动保存。</label>
+  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行，我已核对单头字段及 CRV 预览<span id="crvConfirm">（已配置 CRV 自动录入；未分类商品仍需核对）</span>。自动新建模式会创建订单并选择上述送货地址；BC 可能自动保存。</label>
   <button id="start" disabled>开始自动填写</button>
   <button id="stop" hidden>停止填写</button>
   <p id="createOutput" role="status" style="white-space:pre-wrap"></p>

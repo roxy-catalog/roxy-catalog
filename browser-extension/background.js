@@ -253,8 +253,9 @@ async function prepare(message) {
   if (target.kind === 'order' && !/^S\d{5,15}$/.test(target.number)) throw Error('请输入 BC 当前新空白 Sales Order 的准确编号。');
   const { cart } = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('购物车预览已变化。请重新读取并确认。');
-  const lines = normalize(cart, message.first === true);
-  const crv = await verifiedCrvPlan(lines,message);
+  const products = normalize(cart, message.first === true);
+  const crv = await verifiedCrvPlan(products,message);
+  const lines = target.kind==='order'?roxyCrv.orderLines(products,crv.plan):products;
   const header=roxyOrderRules.resolve(cart,message,target.kind);
   const {shipToCode,externalDocumentNo}=header;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -277,6 +278,7 @@ async function prepare(message) {
     throw Error('找不到唯一的报价单 Lines 网格及空白行。请检查诊断或 BC 的编辑状态。');
   }
   const result = candidates[0].result;
+  if(lines.some(l=>l.project)&&!result.projectReadable)throw Error('BC Lines 缺少唯一的 Project Code 列；未写入商品或 CRV。');
   if (target.kind === 'order' && (result.documentKind !== 'order' || result.documentNumber !== target.number ||
         result.orderStatus !== 'open' || result.emptyOrder !== true || !result.customerReadable)) {
     throw Error('仅允许已核对单号、Open 状态、已选择客户的新空白 Sales Order。未写入任何数据。');
@@ -298,12 +300,12 @@ async function prepare(message) {
     throw Error('BC Ship-to 与购物车不匹配。请先在 BC 选择对应 Alternate Shipping Address，再开始填写。扩展未改动地址。');
   }
   active = { id: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId, url: tab.url,
-    documentId: candidates[0].documentId, target, attemptStorage, attemptPrefix, lines, crvPlan:crv.plan, customer: cart.customerNumber, shipToCode, externalDocumentNo, expectedCustomerName, receiptKey:identity?.key, receiptKind:identity?.kind, allCount:identity?.allCount, touched: new Set(), cancelled: false, waitingForFocus: true };
+    documentId: candidates[0].documentId, target, attemptStorage, attemptPrefix, lines, crvPlan:crv.plan, customer: cart.customerNumber, shipToCode, externalDocumentNo, expectedCustomerName, receiptKey:identity?.key, receiptKind:identity?.kind, allCount:identity?identity.allCount+lines.length-products.length:undefined, touched: new Set(), cancelled: false, waitingForFocus: true };
   const run = active;
   try {
     const needsFocus = !await foreground(run);
     if(run.receiptKey)await reserveReceipt(run,target.number);
-    await saveReport({ state: 'running', quote: target.number, documentKind:target.kind, total: lines.length, completed: 0, crvPlan:crv.plan, externalDocumentNo, shipToCode,
+    await saveReport({ state: 'running', quote: target.number, documentKind:target.kind, total: lines.length, completed: 0, productCount:products.length,crvCount:lines.length-products.length,crvAutomatic:target.kind==='order',crvPlan:crv.plan, externalDocumentNo, shipToCode,
       stage: needsFocus ? 'foreground' : 'preflight' });
     return { run, needsFocus };
   } catch (error) {

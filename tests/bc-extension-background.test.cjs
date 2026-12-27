@@ -96,7 +96,7 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
         if(options.files[0]==='create.js')return [{documentId:'new-frame',result:tab.url.includes('page=9305')?{listReady:true}:{blankReady:true}}];
         assert.deepEqual([...options.files], ['fill.js']);
         const documents = options.target.tabId === reader?.id ? ['saved-frame'] : candidates;
-        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, customerNumber:'100139', shipping: options.target.tabId === reader?.id && savedShipping ? savedShipping : shipping, ...docDetails, ...(options.target.tabId===reader?.id&&savedExternalDocumentNo!==undefined?{externalDocumentNo:savedExternalDocumentNo}:{}), ...(options.target.tabId===reader?.id&&savedCustomerName!==undefined?{customerName:savedCustomerName}:{}) } }));
+        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, projectReadable:true, customerNumber:'100139', shipping: options.target.tabId === reader?.id && savedShipping ? savedShipping : shipping, ...docDetails, ...(options.target.tabId===reader?.id&&savedExternalDocumentNo!==undefined?{externalDocumentNo:savedExternalDocumentNo}:{}), ...(options.target.tabId===reader?.id&&savedCustomerName!==undefined?{customerName:savedCustomerName}:{}) } }));
       }
     }
   };
@@ -498,4 +498,34 @@ test('one-click opens an independent Sales Orders list when only a BC card is op
   assert.equal(s.tab.url,url+'&company=Demo%20Company&bookmark=old&tenant=tenant1');
   assert.equal(s.session.oneClickReview.targetTabId,11);
   assert.equal(s.messages.length,1);
+});
+
+test('configured CRV is appended after products, project-tagged, and durably guarded separately from SKU',async()=>{
+  const s=harness({activeUrl:listUrl,docDetails:createdDetails,shipping:{mode:'default'},crvRules:'101001A 2018\n105059A NONE'});
+  const request={...createStart,first:false,crvRevision:'101001A 2018\n105059A NONE'};
+  assert.equal((await s.send(request)).ok,true);
+  await s.dispatched;
+  const msg=s.messages.find(m=>m.message.type==='ROXY_FILL_RUN').message;
+  assert.deepEqual(JSON.parse(JSON.stringify(msg.lines.map(l=>[l.sku,l.type||'Item',l.quantity,l.unit,l.project||'']))),[
+    ['101001A','Item',2,'CS','CRV-GL'],['105059A','Item',3,'PK',''],['GL:2018','G/L Account',2,'CS','CRV-GL']
+  ]);
+  assert.equal(msg.lines[2].number,'2018');
+  assert.equal(s.session.fillReport.total,3);
+  assert.equal(s.session.fillReport.crvAutomatic,true);
+  assert.equal((await s.send(gate(msg.runId,'GL:2018'),sender('quote-frame'))).ok,true);
+  assert.ok(s.local.attemptedOrderSkus.some(k=>k.endsWith(':GL:2018')));
+  s.finish({ok:true,completed:3});await until(()=>receipt(s).state==='filled');
+});
+test('configured CRV cannot write any rows when Project Code cannot be identified',async()=>{
+  const s=harness({activeUrl:url.replace('page=41','page=42')+'&company=Demo%20Company',docDetails:{...createdDetails,projectReadable:false},crvRules:'101001A 2018'});
+  const r=await s.send({...start,kind:'order',orderNumber:'S12345678',crvRevision:'101001A 2018'});
+  assert.equal(r.ok,false);assert.match(r.error,/Project Code/);assert.equal(s.messages.length,0);
+});
+test('CRV line builder groups confirmed cartons and does not tag unknown or NONE products',()=>{
+  const ctx=vm.createContext({});vm.runInContext(readFileSync(join(__dirname,'../browser-extension/crv.js'),'utf8'),ctx);
+  const items=[{sku:'A',quantity:2,unit:'CS'},{sku:'B',quantity:3,unit:'CS'},{sku:'C',quantity:1,unit:'PK'},{sku:'D',quantity:1,unit:'CS'}];
+  const plan=ctx.roxyCrv.plan(items,'A 2018\nB 2018\nC NONE');
+  const rows=ctx.roxyCrv.orderLines(items,plan);
+  assert.equal(rows.length,5);assert.equal(rows[0].project,'CRV-GL');assert.equal(rows[1].project,'CRV-GL');
+  assert.equal(rows[2].project,undefined);assert.equal(rows[3].project,undefined);assert.equal(rows[4].quantity,5);assert.equal(rows[4].number,'2018');
 });

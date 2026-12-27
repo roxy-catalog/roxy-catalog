@@ -14,7 +14,7 @@ const extensionScript = path.join(__dirname, '..', 'browser-extension', 'fill.js
 // The lookup and Lines headers are separate tables from their data rows, matching
 // the live control. Validating Quantity makes the previous row read-only.
 function fixture(mode) {
-  const headers = ['Error', 'Type', '', 'No.', 'Description', 'Variant Code', 'Quantity', 'Unit of Measure Code'];
+  const headers = ['Error', 'Type', '', 'No.', 'Description', 'Variant Code', 'Quantity', 'Unit of Measure Code',...(/^crv/.test(mode)?['Project Code']:[])];
   return `<!doctype html><main id="quote_form"><h1>Sales Quote</h1><h2>Q00000109</h2>
     <label for="customer">Customer No.</label><input id="customer" value="100139">
     <div class="ms-nav-band-container"><label id="shipToHeaderlbl" for="shipToHeaderee">Ship-to</label>
@@ -35,7 +35,7 @@ function fixture(mode) {
       rows.replaceChildren();
       model.forEach((data, i) => {
         const row = rows.insertRow(); row.setAttribute('role', 'row');
-        ['', 'type', '', 'item', 'description', '', 'qty', 'unit'].forEach((field, index) => {
+        ['', 'type', '', 'item', 'description', '', 'qty', 'unit',...(/^crv/.test(mode)?['project']:[])].forEach((field, index) => {
           const cell = row.insertCell();
           if (!field) { if (index === 0) cell.style.width = '10px'; return; }
           const fallback = field === 'type' && i === active && mode !== 'type' ? 'Item' : '';
@@ -57,7 +57,7 @@ function fixture(mode) {
       });
     }
     function renderInto(row, data, i) {
-      ['', 'type', '', 'item', 'description', '', 'qty', 'unit'].forEach((field, index) => {
+      ['', 'type', '', 'item', 'description', '', 'qty', 'unit',...(/^crv/.test(mode)?['project']:[])].forEach((field, index) => {
         if (!field) return;
         const cell = row.cells[index];
         cell.replaceChildren();
@@ -69,7 +69,7 @@ function fixture(mode) {
       const el = document.createElement('input');
       el.value = data[field] || fallback;
       el.dataset.field = field;
-      if (field === 'item' || field === 'unit') {
+      if (field === 'item' || field === 'unit'||field==='project') {
         el.addEventListener('input', () => {
           interactions.push(field + ':' + el.value);
           if (mode !== 'timeout') setTimeout(() => showPicker(el, field, data), 25);
@@ -106,7 +106,8 @@ function fixture(mode) {
       lookup = document.createElement('div'); lookup.setAttribute('role', 'grid');
       lookup.id = 'lookup'; input.setAttribute('aria-controls', 'lookup');
       const isItem = field === 'item';
-      const names = isItem ? ['No.', '', 'Description', 'Base Unit of Measure', 'D', 'E', 'F'] : ['Code', 'Description'];
+      const isAccount=isItem&&data.type==='G/L Account';
+      const names = isAccount?['No.','Name']:isItem ? ['No.', '', 'Description', 'Base Unit of Measure', 'D', 'E', 'F'] : ['Code', 'Description'];
       lookup.innerHTML = '<table><thead><tr>' + names.map(name => '<th>'+name+'</th>').join('') +
         '</tr></thead></table><table><tbody></tbody></table>';
       const items = mode === 'missing' ? [input.value + 'ZZ'] : mode === 'duplicate' ? [input.value, input.value] : [input.value];
@@ -122,10 +123,11 @@ function fixture(mode) {
           const address = input.closest('tr');
           setTimeout(() => {
             if (isItem) {
-              data.item = code; data.description = 'New product'; data.unit = 'CS'; data.type = 'Item';
+              data.item = code; data.description = isAccount?'CRV Pay':'New product'; data.unit = isAccount?'':'CS'; data.type = isAccount?'G/L Account':'Item';
+              if(mode==='crv wrong project'){data.project='OTHER';address.querySelector('[data-field=project]').value='OTHER';}
               address.querySelector('[data-field=description]').value = data.description;
               address.querySelector('[data-field=unit]').value = data.unit;
-            } else { data.unit = code; }
+            } else if(field==='project'){data.project=code;} else { data.unit = code; }
             input.value = code;
           }, 30);
         };
@@ -395,6 +397,36 @@ async function packagedReview(){
         }
         console.log('PASS order '+mode);
       } finally {await page.close();}
+    }
+
+    // The configured-account path adds both the goods' project and a G/L Account row.
+    for(const mode of ['crv','crv wrong project']){
+      const page=await browser.newPage();
+      try{
+        let html=fixture(mode).replace('<h1>Sales Quote</h1><h2>Q00000109</h2>','<h1>Sales Order</h1><h2>S12345678 ∙ Test Customer</h2><span id="statuslbl">Status</span><span id="statusee">Open</span>')
+          .replace("let model = [{ type: 'Item', item: existing, description: 'Existing product', qty: '1', unit: 'CS' }, {}, {}, {}];","let model = [{}, {}, {}, {}];");
+        await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:html}));
+        await page.goto(shellUrl);
+        await page.evaluate(()=>{window.chrome={runtime:{onMessage:{addListener(){}}}}});
+        await page.addScriptTag({path:extensionScript});
+        const result=await page.evaluate(async()=>{
+          const lines=[{sku:'101001A',quantity:2,unit:'CS',project:'CRV-GL'},{sku:'GL:2018',number:'2018',type:'G/L Account',quantity:2,unit:'CS',project:'CRV-GL'}];
+          const inspect=window.roxyQuoteFill.inspect();
+          const run=await window.roxyQuoteFill.fill(lines,'100139',async()=>true,()=>{},()=>false,{waitMs:1000,stableMs:45,pollMs:10},undefined,'S01',{kind:'order',number:'S12345678'});
+          return {inspect,run,after:window.readFixture()};
+        });
+        assert.equal(result.inspect.projectReadable,true);
+        assert.equal(result.run.ok,mode==='crv',JSON.stringify(result));
+        if(mode==='crv'){
+          assert.equal(result.run.completed,2);
+          assert.deepEqual(result.after.model.find(x=>x.item==='101001A'),{type:'Item',item:'101001A',description:'New product',unit:'CS',project:'CRV-GL',qty:'2'});
+          assert.deepEqual(result.after.model.find(x=>x.item==='2018'),{type:'G/L Account',item:'2018',description:'CRV Pay',unit:'CS',project:'CRV-GL',qty:'2'});
+        }else{
+          assert.equal(result.run.code,'project_existing');
+          assert.equal(result.after.model.some(x=>x.item==='2018'),false);
+        }
+        console.log('PASS '+mode+' configured accounting row');
+      }finally{await page.close();}
     }
 
     // Read-only inspection, one New click and unique customer lookup on a simulated card.
