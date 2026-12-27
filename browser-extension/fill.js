@@ -132,6 +132,13 @@
     return clean(control?.matches(editorSelector) ? control.value : control?.innerText);
   }
 
+  function exactHeader(scope,name) {
+    if(!scope)return null;
+    const label=one(shown(scope,'[id$="lbl"]').filter(el=>key(el.textContent)===key(name)));
+    const control=label&&document.getElementById(label.id.slice(0,-3)+'ee');
+    return visible(control)&&scope.contains(control)?clean(control.matches(editorSelector)?control.value:control.innerText):null;
+  }
+
   // Read only. Scope the Code control to the Shipping band, never Bill-to or Shipment Method.
   function shipping(scope) {
     if (!scope) return { mode: 'unknown', code: null };
@@ -172,6 +179,8 @@
       emptyOrder: identified?.kind === 'order' && rows.length > 0 && rows.every(row => blank(context,row)),
       customerReadable: Boolean(scope && customer(scope)),
       customerNumber: scope ? customer(scope) : null,
+      customerName:exactHeader(scope,'Customer Name'),
+      externalDocumentNo:exactHeader(scope,'External Document No.'),
       ready: Boolean(context),
       blankRows: context ? dataRows(context.grid).filter(row => blank(context, row)).length : 0,
       shipping: shipping(scope),
@@ -185,13 +194,15 @@
     return /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.0+)?$/.test(raw) ? Number(raw.replaceAll(',', '')) : null;
   }
 
-  function readSavedLine(line, expectedCustomer, expectedShipTo, target = quoteTarget) {
+  function readSavedLine(line, expectedCustomer, expectedShipTo, target = quoteTarget, expectedExternalDoc, expectedCustomerName) {
     const scope = card(target);
     const context = scope && findGrid(scope);
     if (!context) return { state: 'unavailable' };
     if (target.kind === 'order' && orderStatus(scope) !== 'open') return {state:'order_not_open'};
     if (customer(scope) !== expectedCustomer) return { state: 'customer_unverified' };
     if (!shippingMatches(scope, expectedShipTo)) return { state: 'ship_to_unverified' };
+    if(expectedExternalDoc&&exactHeader(scope,'External Document No.')!==expectedExternalDoc)return {state:'external_doc_unverified'};
+    if(expectedCustomerName&&exactHeader(scope,'Customer Name')!==expectedCustomerName)return {state:'customer_name_unverified'};
     const rows = dataRows(context.grid).filter(row => key(readRow(context, row).item) === key(line.sku));
     if (rows.length > 1) return { state: 'duplicate' };
     if (!rows.length) return { state: 'not_visible' };
@@ -287,7 +298,7 @@
 
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-  async function fill(lines, cartCustomer, gate, report, aborted, timing = {}, readBack, expectedShipTo, target = quoteTarget) {
+  async function fill(lines, cartCustomer, gate, report, aborted, timing = {}, readBack, expectedShipTo, target = quoteTarget, expectedExternalDoc, expectedCustomerName) {
     const waitMs = timing.waitMs ?? 6500;
     const stableMs = timing.stableMs ?? 500;
     const pollMs = timing.pollMs ?? 70;
@@ -305,6 +316,8 @@
       if (startedAt !== location.href || !context || card(target) !== scope || !context.grid.isConnected ||
         findGrid(scope)?.table !== context.table) throw problem('frame_changed', '报价单或 Lines 网格已变更。');
       if (target.kind === 'order' && (orderStatus(scope) !== 'open' || customer(scope) !== cartCustomer)) throw problem('order_header_changed','订单必须保持 Open 状态并匹配购物车客户。');
+      if(expectedCustomerName&&exactHeader(scope,'Customer Name')!==expectedCustomerName)throw problem('customer_name_mismatch','Customer Name 门店后缀已变化。');
+      if(expectedExternalDoc&&exactHeader(scope,'External Document No.')!==expectedExternalDoc)throw problem('external_doc_mismatch','External Document No. 已变化。');
       if (!shippingMatches(scope, expectedShipTo)) throw problem('ship_to_mismatch', '报价单 Ship-to 与购物车不匹配；未自动更改地址。');
       if (shown(document, '[role="dialog"],[role="alertdialog"]').some(node => !node.contains(context.grid))) {
         throw problem('bc_dialog', 'BC 打开了对话框，需人工核对。');
@@ -583,7 +596,7 @@
       return;
     }
     if (message?.type === 'ROXY_FILL_READ_SAVED') {
-      respond(readSavedLine(message.line, message.customer, message.shipToCode, message.target));
+      respond(readSavedLine(message.line, message.customer, message.shipToCode, message.target, message.externalDocumentNo, message.expectedCustomerName));
       return;
     }
     if (message?.type !== 'ROXY_FILL_RUN') return;
@@ -597,7 +610,7 @@
     const send = info => chrome.runtime.sendMessage({ ...info, runId: message.runId });
     fill(message.lines, message.customer, async sku => (await send({ type: 'ROXY_FILL_GATE', sku }))?.ok,
       progress => send({ type: 'ROXY_FILL_PROGRESS', progress }), () => cancelled, undefined,
-      sku => send({ type: 'ROXY_FILL_VERIFY_SAVED', sku }), message.shipToCode, message.target)
+      sku => send({ type: 'ROXY_FILL_VERIFY_SAVED', sku }), message.shipToCode, message.target, message.externalDocumentNo, message.expectedCustomerName)
       .then(respond)
       .finally(() => {
         window.removeEventListener('pagehide', stop);

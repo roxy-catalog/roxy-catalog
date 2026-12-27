@@ -38,8 +38,16 @@
   <p id="crvPreview" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
   <button id="crvCopy" hidden>复制当前购物车 CRV 预览</button>
   <label>单据类型 <select id="kind"><option value="quote">Sales Quote（测试）</option><option value="order">Sales Order（新空白订单）</option><option value="create">Sales Order（自动新建）</option></select></label>
+  <div id="headerPanel" hidden>
+    <label>客户规则 <select id="customerKind"><option value="ordinary">普通客户</option><option value="tt">T&amp;T（最终门店）</option><option value="ranch">大华 / TAWA（PO #门店号）</option></select></label>
+    <select id="ttStores" aria-label="T&amp;T 门店和部门" hidden style="width:100%"></select>
+    <label>Ship-to Code <input id="shipToSelection" maxlength="20" autocomplete="off" placeholder="完整代码，保留空格"></label>
+    <label>PO 号码 <input id="poNumber" maxlength="35" autocomplete="off" placeholder="不含 # 门店号"></label>
+    <label id="ranchStore" hidden>大华门店号 <input id="storeNumber" maxlength="8" inputmode="numeric" autocomplete="off" placeholder="原始门店号"></label>
+    <p id="headerPreview" role="status" style="white-space:pre-wrap"></p>
+  </div>
   <label id="orderLabel" hidden>当前订单编号<input id="orderNumber" maxlength="16" placeholder="S00000000" autocomplete="off"></label>
-  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行，我已核对 CRV 预览（CRV 行需手工添加）。自动新建模式会创建订单并选择上述送货地址；BC 可能自动保存。</label>
+  <label><input type="checkbox" id="confirm"> 我确认在 Production 的 <strong id="documentTarget">Q00000109</strong> 填写上述商品行，我已核对单头字段及 CRV 预览（CRV 行需手工添加）。自动新建模式会创建订单并选择上述送货地址；BC 可能自动保存。</label>
   <button id="start" disabled>开始自动填写</button>
   <button id="stop" hidden>停止填写</button>
   <p id="createOutput" role="status" style="white-space:pre-wrap"></p>
@@ -69,6 +77,7 @@
     <button id="lookupmatch">检查 SKU 精确匹配</button>
   </details>
   <script src="crv.js"></script>
+  <script src="order-rules.js"></script>
   <script src="popup.js"></script>
   <script src="diagnostics.js"></script>
 </body>

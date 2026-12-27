@@ -11,10 +11,10 @@ const popup = { id: 'extension', url: 'chrome-extension://extension/popup.html' 
 const sender = documentId => ({ id: 'extension', tab: { id: 8 }, documentId });
 const script = readFileSync(join(__dirname, '../browser-extension/background.js'), 'utf8');
 
-function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules } = {}) {
+function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport, initiallyFocused = true, shipping, shipToCode, docDetails = {}, createScenario, pendingCreation, savedShipping, crvRules, customerLabel, savedExternalDocumentNo, customerBaseName, savedCustomerName } = {}) {
   const tab = { id: 8, windowId: 3, active: true, url: activeUrl, title: 'Sales Quote - Q00000109 (LIVE)' };
   const session = { cart: {
-    ok: true, captureId: 'cart-1', customerNumber: '100139', shipToCode, lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
+    ok: true, captureId: 'cart-1', customerNumber: '100139', customerLabel, shipToCode, lines: [{ sku: '101001A', quantity: 2, unit: 'CS' },
       { sku: '105059A', quantity: 3, unit: 'PK' }]
   } };
   if (sessionReport) session.fillReport = sessionReport;
@@ -58,11 +58,19 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
         }
         if(message.type==='ROXY_CREATE_CUSTOMER'){
           tab.url+='&bookmark=created';
-          return Promise.resolve({ok:true,number:'S12345678'});
+          return Promise.resolve({ok:true,number:'S12345678',customerName:customerBaseName||docDetails.customerName});
         }
         if(message.type==='ROXY_CREATE_SHIP_TO'){
           if(createScenario==='ship-fail')return Promise.resolve({ok:false,error:'No exact Ship-to'});
           return Promise.resolve({ok:true,code:message.code});
+        }
+        if(message.type==='ROXY_CREATE_RANCH_NAME'){
+          if(createScenario==='name-fail')return Promise.resolve({ok:false,error:'Name not editable'});
+          return Promise.resolve({ok:true,value:message.value});
+        }
+        if(message.type==='ROXY_CREATE_EXTERNAL_DOC'){
+          if(createScenario==='external-fail')return Promise.resolve({ok:false,error:'External no not editable'});
+          return Promise.resolve({ok:true,value:message.value});
         }
         if (message.type === 'ROXY_FILL_CANCEL') return Promise.resolve({ ok: true });
         if (message.type === 'ROXY_FILL_READ_SAVED') return Promise.resolve({ state: 'verified' });
@@ -79,12 +87,12 @@ function harness({ candidates = ['quote-frame'], activeUrl = url, sessionReport,
         if(options.files[0]==='create.js')return [{documentId:'new-frame',result:tab.url.includes('page=9305')?{listReady:true}:{blankReady:true}}];
         assert.deepEqual([...options.files], ['fill.js']);
         const documents = options.target.tabId === reader?.id ? ['saved-frame'] : candidates;
-        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, shipping: options.target.tabId === reader?.id && savedShipping ? savedShipping : shipping, ...docDetails } }));
+        return documents.map(documentId => ({ documentId, result: { ready: true, blankRows: 1, shipping: options.target.tabId === reader?.id && savedShipping ? savedShipping : shipping, ...docDetails, ...(options.target.tabId===reader?.id&&savedExternalDocumentNo!==undefined?{externalDocumentNo:savedExternalDocumentNo}:{}), ...(options.target.tabId===reader?.id&&savedCustomerName!==undefined?{customerName:savedCustomerName}:{}) } }));
       }
     }
   };
   const context=vm.createContext({chrome,URL,crypto,console,setTimeout:fn=>setTimeout(fn,2)});
-  context.importScripts = name=>{assert.equal(name,'crv.js');vm.runInContext(readFileSync(join(__dirname,'../browser-extension/crv.js'),'utf8'),context);};
+  context.importScripts = (...names)=>{for(const name of names){assert.ok(['crv.js','order-rules.js'].includes(name));vm.runInContext(readFileSync(join(__dirname,'../browser-extension',name),'utf8'),context);}};
   vm.runInContext(script,context);
   function send(message, origin = popup) {
     return new Promise(resolve => {
@@ -323,4 +331,41 @@ test('CRV configuration allows only explicit account mapping, aggregates by acco
   assert.equal(tsv(result.lines),'G/L Account\t\t2018\t\t5\tCS');
   assert.equal(plan([{sku:'A',unit:'PK',quantity:2}],'A 2018').errors.length,1);
   assert.equal(plan([{sku:'A',unit:'CS',quantity:9999},{sku:'B',unit:'CS',quantity:1}],'A 2018\nB 2018').errors.length,1);
+});
+
+test('T&T requires a complete explicit store code before any production creation',async()=>{
+  const s=harness({activeUrl:listUrl,customerLabel:'T&T SUPERMARKET'});
+  const r=await s.send(createStart);
+  assert.equal(r.ok,false);assert.match(r.error,/Ship-to/);assert.equal(s.messages.length,0);
+});
+test('TAWA PO plus store is written only on new card, verified separately before lines',async()=>{
+  const s=harness({activeUrl:listUrl,customerLabel:'TAWA SUPERMARKET, INC.1012',customerBaseName:'TAWA SUPERMARKET, INC.',docDetails:{...createdDetails,customerNumber:'100139',customerName:'TAWA SUPERMARKET, INC.1012',externalDocumentNo:'TESTPO #1012'},shipping:{mode:'alternate',code:'1012'}});
+  assert.equal((await s.send({...createStart,customerKind:'ranch',poNumber:'TESTPO',storeNumber:'1012',shipToSelection:'1012'})).ok,true);
+  await s.dispatched;
+  assert.deepEqual(s.messages.map(m=>m.message.type),['ROXY_CREATE_CLICK','ROXY_CREATE_CUSTOMER','ROXY_CREATE_SHIP_TO','ROXY_CREATE_RANCH_NAME','ROXY_CREATE_EXTERNAL_DOC','ROXY_FILL_RUN']);
+  assert.equal(s.messages[3].message.value,'TAWA SUPERMARKET, INC.1012');assert.equal(s.messages[4].message.value,'TESTPO #1012');assert.equal(s.messages[5].message.externalDocumentNo,'TESTPO #1012');
+  assert.equal(s.opened.length,1);s.finish({ok:true,completed:1});
+});
+test('incorrect store suffix or saved External Document No. blocks product writes',async()=>{
+  const config={activeUrl:listUrl,customerLabel:'TAWA SUPERMARKET, INC.1012',customerBaseName:'TAWA SUPERMARKET, INC.',docDetails:{...createdDetails,customerNumber:'100139',customerName:'TAWA SUPERMARKET, INC.1012',externalDocumentNo:'TESTPO #1012'},shipping:{mode:'alternate',code:'1012'}};
+  const startRanch={...createStart,customerKind:'ranch',poNumber:'TESTPO',storeNumber:'1012',shipToSelection:'1012'};
+  const bad=harness(config);
+  assert.equal((await bad.send({...startRanch,storeNumber:'1013'})).ok,false);assert.equal(bad.messages.length,0);
+  const s=harness({...config,savedExternalDocumentNo:'TESTPO #1013'});
+  assert.equal((await s.send(startRanch)).ok,true);
+  for(let i=0;i<150&&s.session.creationReport.state==='running';i++)await new Promise(r=>setTimeout(r,2));
+  assert.equal(s.session.creationReport.state,'failed');assert.equal(s.local.pendingCreation.number,'S12345678');
+  assert.equal(s.messages.some(m=>m.message.type==='ROXY_FILL_RUN'),false);
+});
+test('order rules preserve department suffix and leading zeros and never append store to ordinary PO',()=>{
+  const ctx=vm.createContext({});
+  vm.runInContext(readFileSync(join(__dirname,'../browser-extension/order-rules.js'),'utf8'),ctx);
+  const r=ctx.roxyOrderRules;
+  assert.equal(r.resolve({customerLabel:'T&T SUPERMARKET',shipToCode:'19630 002'},{poNumber:'POABC'},'order').shipToCode,'19630 002');
+  assert.equal(r.resolve({customerLabel:'TAWA SUPERMARKET'},{poNumber:'PO123',storeNumber:'0012'},'create').externalDocumentNo,'PO123 #0012');
+  assert.equal(r.resolve({customerLabel:'Example'}, {poNumber:'PO1'},'create').externalDocumentNo,'PO1');
+  assert.throws(()=>r.resolve({customerLabel:'T&T SUPERMARKET'}, {customerKind:'ordinary'},'create'));
+  assert.throws(()=>r.resolve({customerLabel:'TAWA SUPERMARKET'},{poNumber:'PO123',storeNumber:'1012',shipToSelection:'1013'},'create'));
+  assert.equal(r.ranchName('TAWA SUPERMARKET, INC.','1035'),'TAWA SUPERMARKET, INC.1035');
+  assert.throws(()=>r.ranchName('TAWA SUPERMARKET, INC.1012','1035'));
 });

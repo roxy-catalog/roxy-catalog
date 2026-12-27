@@ -24,7 +24,11 @@ if (!globalThis.roxyCatalogBridge) {
             l.quantity < 1 || l.quantity > 9999 || !/^[a-z0-9-]{1,10}$/i.test(l.unit))) {
         return finish({ok:false,error:'购物车数据校验未通过'});
       }
-      finish({ok:true,customerNumber:data.customerNumber,shipToCode:(data.shipToCode||'').trim(),lines:data.lines,
+      const selected=document.getElementById('customerSelect')?.selectedOptions?.[0]?.textContent||'';
+      const prefix=data.customerNumber+' · ';
+      // Only the selected option whose visible account matches the captured account.
+      const customerLabel=selected.startsWith(prefix)?selected.slice(prefix.length).trim().slice(0,200):'';
+      finish({ok:true,customerNumber:data.customerNumber,customerLabel,shipToCode:(data.shipToCode||'').trim(),lines:data.lines,
         tsv:data.lines.map(l=>['Item','',l.sku,'',l.quantity,l.unit].join('\t')).join('\n')});
     };
     document.addEventListener('roxy-bc-extension-response',onResult);

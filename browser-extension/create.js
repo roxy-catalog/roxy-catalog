@@ -108,7 +108,7 @@
         ensure();const s=state(form);
         if(s.number&&s.customer===expected&&s.customerName&&s.open&&s.zero&&(shipToCode?['default','alternate','custom'].includes(s.shipping):s.defaultShip)&&input.getAttribute('aria-expanded')!=='true'){
           if(s.number===previous)stable++;else{previous=s.number;stable=0;}
-          if(stable>=4)return {ok:true,number:s.number};
+          if(stable>=4)return {ok:true,number:s.number,customerName:s.customerName};
         }else stable=0;
         await sleep(100);
       }
@@ -179,6 +179,79 @@
     }finally{running=false;document.removeEventListener('keydown',cancel,true);document.removeEventListener('pointerdown',cancel,true);}
   }
 
+
+  async function setExternalDocument(expected,customer,orderNumber,runId){
+    if(running||!production()||document.visibilityState!=='visible'||typeof expected!=='string'||!/^[a-z0-9._/ -]+(?: #[0-9]{1,8})?$/i.test(expected)||expected.length>35)throw Error('External Document No. 请求无效。');
+    const form=newForm();
+    let cancelled=false;
+    const cancel=e=>{if(e.isTrusted)cancelled=true;};
+    const ensure=()=>{
+      const s=state(form);
+      if(cancelled||document.visibilityState!=='visible'||!form?.isConnected||newForm()!==form||s.number!==orderNumber||upper(s.customer)!==upper(customer)||!s.open||!s.zero)
+        throw Error('订单身份已变化，停止单头写入。');
+      return control(form,'External Document No.');
+    };
+    running=true;document.addEventListener('keydown',cancel,true);document.addEventListener('pointerdown',cancel,true);
+    try{
+      let input=ensure();
+      if(!input)throw Error('未找到唯一的 External Document No. 字段，请展开 General。');
+      if(text(input)===expected)return {ok:true,value:expected};
+      if(text(input))throw Error('External Document No. 已有不同内容，不覆盖。');
+      if(!(input instanceof HTMLInputElement)||input.disabled||input.readOnly||(input.maxLength>=0&&expected.length>input.maxLength))throw Error('External Document No. 不可编辑或超长。');
+      await gate(runId,'42');
+      if(ensure()!==input||text(input))throw Error('External Document No. 控件已改变。');
+      setInput(input,expected);
+      input.dispatchEvent(new Event('change',{bubbles:true,composed:true}));
+      input.blur();
+      let stable=0;
+      for(let i=0;i<100;i++){
+        if(text(ensure())===expected&&document.activeElement!==input){if(++stable>=4)return {ok:true,value:expected};}
+        else stable=0;
+        await sleep(100);
+      }
+      throw Error('未能核对 External Document No.；禁止继续商品填写。');
+    }finally{running=false;document.removeEventListener('keydown',cancel,true);document.removeEventListener('pointerdown',cancel,true);}
+  }
+
+
+  // This edits only the sell-to name field on the newly created order.
+  // Never open the customer master or choose a different Customer No.
+  async function setRanchName(expected,original,store,customer,orderNumber,runId){
+    const base=String(original||'').trim().match(/^(TAWA SUPERMARKET,?\s*INC\.?)([0-9]{1,8})?$/i);
+    if(running||!production()||document.visibilityState!=='visible'||!base||!/^\d{1,8}$/.test(store)||
+      base[2]&&base[2]!==store||base[1].replace(/\.?$/,'.')+store!==expected)throw Error('大华 Customer Name 请求无效。');
+    const form=newForm();
+    let cancelled=false;
+    const cancel=e=>{if(e.isTrusted)cancelled=true;};
+    const ensure=()=>{
+      const s=state(form);
+      if(cancelled||document.visibilityState!=='visible'||!form?.isConnected||newForm()!==form||s.number!==orderNumber||upper(s.customer)!==upper(customer)||!s.open||!s.zero)
+        throw Error('大华订单身份已改变；停止修改名称。');
+      return control(form,'Customer Name');
+    };
+    running=true;document.addEventListener('keydown',cancel,true);document.addEventListener('pointerdown',cancel,true);
+    try{
+      let input=ensure();
+      if(!input)throw Error('未找到 Customer Name 字段。');
+      if(text(input)===expected)return {ok:true,value:expected};
+      if(text(input)!==original||!(input instanceof HTMLInputElement)||input.disabled||input.readOnly)throw Error('Customer Name 已变化或不可编辑，不覆盖。');
+      await gate(runId,'42');
+      if(ensure()!==input||text(input)!==original)throw Error('Customer Name 控件已变化。');
+      setInput(input,expected);
+      input.dispatchEvent(new Event('change',{bubbles:true,composed:true}));
+      input.blur();
+      let stable=0;
+      for(let i=0;i<100;i++){
+        const field=ensure();
+        if(text(field)===expected&&document.activeElement!==field&&field.getAttribute('aria-expanded')!=='true'){
+          if(++stable>=4)return {ok:true,value:expected};
+        }else stable=0;
+        await sleep(100);
+      }
+      throw Error('Customer Name 未接受门店后缀；请人工核对，不会重选客户。');
+    }finally{running=false;document.removeEventListener('keydown',cancel,true);document.removeEventListener('pointerdown',cancel,true);}
+  }
+
   let clicked=false;
   chrome.runtime.onMessage.addListener((m,sender,respond)=>{
     if(sender.id!==chrome.runtime.id)return;
@@ -191,6 +264,12 @@
         clicked=true;click(target);respond({ok:true});
       }catch(e){respond({ok:false,error:e.message});}})();
       return true;
+    }
+    if(m?.type==='ROXY_CREATE_RANCH_NAME'){
+      setRanchName(m.value,m.original,m.store,m.customer,m.number,m.runId).then(respond,e=>respond({ok:false,error:e.message}));return true;
+    }
+    if(m?.type==='ROXY_CREATE_EXTERNAL_DOC'){
+      setExternalDocument(m.value,m.customer,m.number,m.runId).then(respond,e=>respond({ok:false,error:e.message}));return true;
     }
     if(m?.type==='ROXY_CREATE_SHIP_TO'){
       selectShipTo(m.code,m.customer,m.number,m.runId).then(respond,e=>respond({ok:false,error:e.message}));

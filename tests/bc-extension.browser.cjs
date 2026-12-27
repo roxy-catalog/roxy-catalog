@@ -369,8 +369,10 @@ async function packagedExtension(mode, savedQuantity) {
           window.actions=[];
           document.getElementById('new').onclick=()=>{
             actions.push('new');
-            document.body.innerHTML='<form aria-label="新建 - Sales Order"><h1>Sales Order</h1><h2 id="number"></h2><label id="clbl">Customer No.</label><input id="cee" aria-owns="lookup"><label id="nlbl">Customer Name</label><input id="nee"><span id="slbl">Status</span><span id="see">Open</span><span id="tlbl">Total Item Lines Entered</span><span id="tee">0</span><div class="ms-nav-band-container"><label id="shlbl">Ship-to</label><select id="shee"><option>Default (Sell-to Address)</option><option>Alternate Shipping Address</option></select><div id="shipFields" hidden><label id="shcodelbl">Code</label><input id="shcodeee" aria-owns="shipLookup"><div id="shipLookup" hidden><table><thead><tr><th>Code</th><th>Name</th></tr></thead></table><table><tbody><tr><td><button type="button" id="shipExact">A01</button></td><td>Store A</td></tr><tr><td>A010</td><td>Other</td></tr></tbody></table></div></div></div><div id="lookup" hidden><table><thead><tr><th>No.</th><th>Name</th></tr></thead></table><table><tbody><tr><td><button type="button" id="exact">100139</button></td><td>Test Customer</td></tr><tr><td>1001390</td><td>Other</td></tr></tbody></table></div></form>';
+            document.body.innerHTML='<form aria-label="新建 - Sales Order"><h1>Sales Order</h1><h2 id="number"></h2><label id="clbl">Customer No.</label><input id="cee" aria-owns="lookup"><label id="nlbl">Customer Name</label><input id="nee"><span id="slbl">Status</span><span id="see">Open</span><label id="extlbl">External Document No.</label><input id="extee" maxlength="35"><span id="tlbl">Total Item Lines Entered</span><span id="tee">0</span><div class="ms-nav-band-container"><label id="shlbl">Ship-to</label><select id="shee"><option>Default (Sell-to Address)</option><option>Alternate Shipping Address</option></select><div id="shipFields" hidden><label id="shcodelbl">Code</label><input id="shcodeee" aria-owns="shipLookup"><div id="shipLookup" hidden><table><thead><tr><th>Code</th><th>Name</th></tr></thead></table><table><tbody><tr><td><button type="button" id="shipExact">A01</button></td><td>Store A</td></tr><tr><td>A010</td><td>Other</td></tr></tbody></table></div></div></div><div id="lookup" hidden><table><thead><tr><th>No.</th><th>Name</th></tr></thead></table><table><tbody><tr><td><button type="button" id="exact">100139</button></td><td>Test Customer</td></tr><tr><td>1001390</td><td>Other</td></tr></tbody></table></div></form>';
             const c=document.getElementById('cee');
+            document.getElementById('nee').onchange=()=>actions.push('name:'+document.getElementById('nee').value);
+            document.getElementById('extee').onchange=()=>actions.push('external:'+document.getElementById('extee').value);
             document.getElementById('shee').onchange=()=>{document.getElementById('shipFields').hidden=false;actions.push('ship-mode');};
             document.getElementById('shcodeee').oninput=()=>{document.getElementById('shipLookup').hidden=false;actions.push('ship-lookup');};
             document.getElementById('shipExact').onclick=()=>{document.getElementById('shipLookup').hidden=true;actions.push('ship-selected');};
@@ -391,17 +393,24 @@ async function packagedExtension(mode, savedQuantity) {
           const chosen=await send({type:'ROXY_CREATE_CUSTOMER',runId:'test',customer:'100139'});
           const wrong=await send({type:'ROXY_CREATE_SHIP_TO',runId:'test',customer:'100139',number:'S99999999',code:'A01'});
           const ship=await send({type:'ROXY_CREATE_SHIP_TO',runId:'test',customer:'100139',number:'S12345678',code:'A01'});
-          return {initial,before,clicked,blank,repeat,chosen,wrong,ship,actions:window.actions};
+          document.getElementById('nee').value='TAWA SUPERMARKET, INC.';
+          const named=await send({type:'ROXY_CREATE_RANCH_NAME',runId:'test',customer:'100139',number:'S12345678',value:'TAWA SUPERMARKET, INC.1012',original:'TAWA SUPERMARKET, INC.',store:'1012'});
+          const ext=await send({type:'ROXY_CREATE_EXTERNAL_DOC',runId:'test',customer:'100139',number:'S12345678',value:'TESTPO #1012'});
+          const overwrite=await send({type:'ROXY_CREATE_EXTERNAL_DOC',runId:'test',customer:'100139',number:'S12345678',value:'OTHER #1012'});
+          return {initial,before,clicked,blank,repeat,chosen,wrong,ship,named,ext,overwrite,actions:window.actions};
         });
         assert.equal(result.initial.listReady,true);
         assert.deepEqual(result.before,[]);
         assert.equal(result.clicked.ok,true);
         assert.equal(result.blank.blankReady,true);
         assert.equal(result.repeat.ok,false);
-        assert.deepEqual(result.chosen,{ok:true,number:'S12345678'});
+        assert.deepEqual(result.chosen,{ok:true,number:'S12345678',customerName:'Test Customer'});
         assert.equal(result.wrong.ok,false);
         assert.deepEqual(result.ship,{ok:true,code:'A01'});
-        assert.deepEqual(result.actions,['new','lookup:100139','selected','ship-mode','ship-lookup','ship-selected']);
+        assert.deepEqual(result.named,{ok:true,value:'TAWA SUPERMARKET, INC.1012'});
+        assert.deepEqual(result.ext,{ok:true,value:'TESTPO #1012'});
+        assert.equal(result.overwrite.ok,false);
+        assert.deepEqual(result.actions,['new','lookup:100139','selected','ship-mode','ship-lookup','ship-selected','name:TAWA SUPERMARKET, INC.1012','external:TESTPO #1012']);
         console.log('PASS automatic creation DOM');
       }finally{await page.close();}
     }

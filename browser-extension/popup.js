@@ -39,6 +39,8 @@ const orderLabel = document.getElementById('orderLabel'), documentTarget = docum
 const createOutput=document.getElementById('createOutput'), unlock=document.getElementById('unlock');
 let pending = false;
 let captureId;
+const headerPanel=document.getElementById('headerPanel'), customerKind=document.getElementById('customerKind'), shipToSelection=document.getElementById('shipToSelection'), ttStores=document.getElementById('ttStores'), ranchStore=document.getElementById('ranchStore'), storeNumber=document.getElementById('storeNumber'), poNumber=document.getElementById('poNumber'), headerPreview=document.getElementById('headerPreview');
+let lastStore='';
 let completedCrv;
 let crvRevision='', crvInitialized=false, crvCurrent;
 const crvText=document.getElementById('crvRules'), crvSave=document.getElementById('crvSave'), crvPreview=document.getElementById('crvPreview'), crvCopy=document.getElementById('crvCopy'), crvCopyCompleted=document.getElementById('crvCopyCompleted'), crvFallback=document.getElementById('crvFallback');
@@ -73,7 +75,12 @@ async function render() {
   if(completedCrv)crvCopyCompleted.textContent='复制 '+completedCrv.number+' 的待添加 CRV';
   createOutput.textContent = creationReport ? ['新建订单 · '+(creationReport.number || creationReport.customer),creationReport.stage,creationReport.error].filter(Boolean).join('\n') : '';
   unlock.hidden = !pendingCreation || running;
-  if (captureId !== cart?.captureId) confirmWrite.checked = false;
+  if (captureId !== cart?.captureId) {
+    confirmWrite.checked = false;
+    customerKind.value=roxyOrderRules.classify(cart?.customerLabel);
+    shipToSelection.value=cart?.shipToCode||'';
+    poNumber.value='';storeNumber.value=roxyOrderRules.storeHint(cart?.customerLabel);lastStore=storeNumber.value;
+  }
   captureId = cart?.captureId;
   summary.textContent = cart?.ok ? '客户 ' + cart.customerNumber + ' · ' + cart.lines.length + ' 行 · Ship-to: ' + (cart.shipToCode || '未指定（人工核对）') : '尚未读取购物车';
   preview.replaceChildren();
@@ -83,11 +90,24 @@ async function render() {
     preview.append(row);
   }
   const order = kind.value === 'order', create=kind.value==='create';
+  headerPanel.hidden=!(order||create);
+  const inferred=roxyOrderRules.classify(cart?.customerLabel);
+  customerKind.disabled=running||inferred!=='ordinary';
+  ttStores.hidden=customerKind.value!=='tt';ranchStore.hidden=customerKind.value!=='ranch';
+  if(customerKind.value==='tt'){
+    const choices=[['','请选择已知门店（也可手填其他准确 Code）'],...roxyOrderRules.stores.map(([code,label])=>[code,code+' · '+label])];
+    ttStores.replaceChildren(...choices.map(([value,label])=>new Option(label,value)));ttStores.value=choices.some(([v])=>v===shipToSelection.value)?shipToSelection.value:'';
+  }
+  let header,headerError='';
+  try {header=roxyOrderRules.resolve(cart||{}, {customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:''},kind.value);}
+  catch(e){headerError=e.message;}
+  headerPreview.textContent=headerError||(!header?'':['Ship-to：'+(header.shipToCode||'默认/现有地址'),header.externalDocumentNo?'External Document No.：'+header.externalDocumentNo:'',header.kind==='ranch'?'Customer Name：TAWA SUPERMARKET, INC.'+header.storeNumber:'',customerKind.value==='tt'?'ROBBEN 是承运方，不能代替最终门店 Ship-to。':''].filter(Boolean).join('\n'));
+  shipToSelection.disabled=ttStores.disabled=poNumber.disabled=storeNumber.disabled=running;
   orderLabel.hidden = !order;
-  documentTarget.textContent = create ? ('新 Sales Order（'+(cart?.shipToCode?.trim()?'Ship-to: '+cart.shipToCode.trim():'默认送货地址')+'）') : order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
+  documentTarget.textContent = create ? ('新 Sales Order（'+(header?.shipToCode?'Ship-to: '+header.shipToCode:'默认送货地址')+'）') : order ? (orderNumber.value.trim().toUpperCase() || '未指定订单') : 'Q00000109';
   kind.disabled = orderNumber.disabled = running;
   start.textContent=create?'创建订单并填写':'开始自动填写';
-  start.disabled = pending || running || dirty || !!crvError || !captureId || !confirmWrite.checked || (create && pendingCreation) || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
+  start.disabled = pending || running || dirty || !!crvError || !!headerError || !captureId || !confirmWrite.checked || (create && pendingCreation) || (order && !/^S\d{5,15}$/i.test(orderNumber.value.trim()));
   first.disabled = running;
   stop.hidden = !running;
   const report = fillReport;
@@ -107,7 +127,7 @@ start.onclick = async () => {
   if (pending || !confirmWrite.checked) return;
   pending = true;
   try {
-    const response = await chrome.runtime.sendMessage({ type: kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START', confirmed: true, first: first.checked, captureId, kind:kind.value, orderNumber:orderNumber.value, crvRevision });
+    const response = await chrome.runtime.sendMessage({ type: kind.value==='create'?'ROXY_CREATE_START':'ROXY_FILL_START', confirmed: true, first: first.checked, captureId, kind:kind.value, orderNumber:orderNumber.value, crvRevision, customerKind:customerKind.value,shipToSelection:shipToSelection.value,poNumber:poNumber.value,storeNumber:customerKind.value==='ranch'?storeNumber.value:'' });
     if (!response?.ok) throw Error(response?.error || '无法启动。');
     confirmWrite.checked = false;
     set('');
@@ -145,6 +165,10 @@ crvCopy.onclick=async()=>{
   await copyCrv(crvCurrent.lines,'当前购物车预览');
 };
 crvCopyCompleted.onclick=async()=>{if(completedCrv)await copyCrv(completedCrv.lines,completedCrv.number);};
+customerKind.onchange=()=>{confirmWrite.checked=false;if(customerKind.value!=='ranch'){storeNumber.value='';lastStore='';}render();};
+ttStores.onchange=()=>{if(ttStores.value)shipToSelection.value=ttStores.value;confirmWrite.checked=false;render();};
+storeNumber.oninput=()=>{if(!shipToSelection.value||shipToSelection.value===lastStore)shipToSelection.value=storeNumber.value;lastStore=storeNumber.value;confirmWrite.checked=false;render();};
+shipToSelection.oninput=poNumber.oninput=()=>{confirmWrite.checked=false;render();};
 first.onchange = kind.onchange = orderNumber.oninput = () => { confirmWrite.checked = false; render(); };
 confirmWrite.onchange = render;
 chrome.storage.onChanged.addListener((changes, area) => {

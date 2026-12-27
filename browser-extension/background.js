@@ -1,5 +1,5 @@
 'use strict';
-importScripts('crv.js');
+importScripts('crv.js','order-rules.js');
 
 const quote = 'Q00000109';
 let active;
@@ -99,7 +99,7 @@ async function verifySavedLine(run, sku) {
         const candidates = frames.filter(frame => frame.result?.ready && frame.documentId);
         if (candidates.length === 1) {
           return await chrome.tabs.sendMessage(view.id, {
-            type: 'ROXY_FILL_READ_SAVED', line, customer: run.customer, shipToCode: run.shipToCode, target: run.target
+            type: 'ROXY_FILL_READ_SAVED', line, customer: run.customer, shipToCode: run.shipToCode, externalDocumentNo:run.externalDocumentNo, expectedCustomerName:run.expectedCustomerName, target: run.target
           }, { documentId: candidates[0].documentId }) || { state: 'unavailable' };
         }
         if (candidates.length > 1) return { state: 'unavailable' };
@@ -119,7 +119,7 @@ async function launch(run) {
     await waitForForeground(run);
     run.waitingForFocus = false;
     const result = await chrome.tabs.sendMessage(run.tabId, {
-      type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: run.customer, shipToCode: run.shipToCode, target: run.target
+      type: 'ROXY_FILL_RUN', runId: run.id, lines: run.lines, customer: run.customer, shipToCode: run.shipToCode, externalDocumentNo:run.externalDocumentNo, expectedCustomerName:run.expectedCustomerName, target: run.target
     }, { documentId: run.documentId });
     await ordered(() => finish(run, result || { ok: false, error: '框架未返回结果。' }));
   } catch (error) {
@@ -136,8 +136,8 @@ async function prepare(message) {
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('购物车预览已变化。请重新读取并确认。');
   const lines = normalize(cart, message.first === true);
   const crv = await verifiedCrvPlan(lines,message);
-  const shipToCode = cart.shipToCode == null ? '' : cart.shipToCode;
-  if (typeof shipToCode !== 'string' || !/^[a-z0-9 ._-]{0,20}$/i.test(shipToCode.trim())) throw Error('Ship-to Code 格式无效。');
+  const header=roxyOrderRules.resolve(cart,message,target.kind);
+  const {shipToCode,externalDocumentNo}=header;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!authorizedTab(tab,target)) throw Error('请打开已确认的 Production ' + target.number + ' 单据。');
   const u = new URL(tab.url);
@@ -158,16 +158,26 @@ async function prepare(message) {
     throw Error('仅允许已核对单号、Open 状态、已选择客户的新空白 Sales Order。未写入任何数据。');
   }
   if (target.kind === 'quote' && result.documentKind && result.documentKind !== 'quote') throw Error('目标不是已授权报价单。');
+  let expectedCustomerName='';
+  if(target.kind==='order'){
+    const actual=roxyOrderRules.classify(result.customerName);
+    if(actual!=='ordinary'&&actual!==header.kind)throw Error('BC 客户名称识别为特殊客户，请先选择正确规则。');
+    if(header.kind==='ranch'){
+      expectedCustomerName=roxyOrderRules.ranchName(result.customerName,header.storeNumber);
+      if(result.customerName!==expectedCustomerName)throw Error('BC Customer Name 缺少正确门店后缀；已有订单模式不改写单头。');
+    }
+    if(externalDocumentNo&&result.externalDocumentNo!==externalDocumentNo)throw Error('BC External Document No. 与确认号码不一致；已有订单模式不会改写单头。');
+  }
   const shipping = result.shipping;
   if (shipToCode.trim() && (shipping?.mode !== 'alternate' || String(shipping?.code || '').trim().toUpperCase() !== shipToCode.trim().toUpperCase())) {
     throw Error('BC Ship-to 与购物车不匹配。请先在 BC 选择对应 Alternate Shipping Address，再开始填写。扩展未改动地址。');
   }
   active = { id: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId, url: tab.url,
-    documentId: candidates[0].documentId, target, attemptStorage, attemptPrefix, lines, crvPlan:crv.plan, customer: cart.customerNumber, shipToCode: shipToCode.trim(), touched: new Set(), cancelled: false, waitingForFocus: true };
+    documentId: candidates[0].documentId, target, attemptStorage, attemptPrefix, lines, crvPlan:crv.plan, customer: cart.customerNumber, shipToCode, externalDocumentNo, expectedCustomerName, touched: new Set(), cancelled: false, waitingForFocus: true };
   const run = active;
   try {
     const needsFocus = !await foreground(run);
-    await saveReport({ state: 'running', quote: target.number, documentKind:target.kind, total: lines.length, completed: 0, crvPlan:crv.plan,
+    await saveReport({ state: 'running', quote: target.number, documentKind:target.kind, total: lines.length, completed: 0, crvPlan:crv.plan, externalDocumentNo, shipToCode,
       stage: needsFocus ? 'foreground' : 'preflight' });
     return { run, needsFocus };
   } catch (error) {
@@ -207,8 +217,8 @@ async function prepareCreation(message) {
   const {cart} = await chrome.storage.session.get('cart');
   if (!cart?.captureId || cart.captureId !== message.captureId) throw Error('请重新读取购物车。');
   const crv=await verifiedCrvPlan(normalize(cart,message.first === true),message);
-  const shipToCode=cart.shipToCode==null?'':cart.shipToCode;
-  if(typeof shipToCode!=='string'||!/^[a-z0-9 ._-]{0,20}$/i.test(shipToCode.trim()))throw Error('Ship-to Code 格式无效。');
+  const header=roxyOrderRules.resolve(cart,message,'create');
+  const {shipToCode,externalDocumentNo}=header;
   if ((await chrome.storage.local.get('pendingCreation')).pendingCreation) throw Error('上一次创建结果待核对，禁止再次新建。');
   if ((await chrome.storage.local.get('lastCreatedCaptureId')).lastCreatedCaptureId === cart.captureId) throw Error('此购物车已创建订单，禁止重复创建。');
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
@@ -216,7 +226,7 @@ async function prepareCreation(message) {
   if (!tab?.active || u.origin !== 'https://businesscentral.dynamics.com' || !/\/Production\/?$/i.test(u.pathname) ||
       u.searchParams.get('page') !== '9305' || !u.searchParams.get('company')) throw Error('请打开 Production 的 Sales Orders 列表。');
   const run = {id:crypto.randomUUID(),tabId:tab.id,windowId:tab.windowId,origin:u.origin,path:u.pathname,
-    company:u.searchParams.get('company'),customer:cart.customerNumber,shipToCode:shipToCode.trim(),crvRevision:crv.revision,captureId:cart.captureId,first:message.first === true,waiting:true};
+    company:u.searchParams.get('company'),customer:cart.customerNumber,shipToCode,externalDocumentNo,customerKind:header.kind,poNumber:message.poNumber||'',storeNumber:message.storeNumber||'',crvRevision:crv.revision,captureId:cart.captureId,first:message.first === true,waiting:true};
   creation=run;
   try { await creationReport(run,{state:'running',stage:'等待 BC 回到前台',customer:run.customer}); }
   catch(e){ creation=undefined; throw e; }
@@ -226,7 +236,7 @@ async function creationFrames(run) {
   return chrome.scripting.executeScript({target:{tabId:run.tabId,allFrames:true}, files:['create.js']});
 }
 
-async function verifyCreatedShipping(run,number) {
+async function verifyCreatedHeader(run,number) {
   const original=await chrome.tabs.get(run.tabId);
   const viewUrl=quoteViewUrl(original.url);
   if(!viewUrl||!await creationGate(run,'42'))return false;
@@ -242,7 +252,7 @@ async function verifyCreatedShipping(run,number) {
         if(matches.length>1)return false;
         if(matches.length===1){
           const r=matches[0].result;
-          if(r.orderStatus==='open'&&r.customerNumber===run.customer&&r.shipping?.mode==='alternate'&&String(r.shipping.code||'').trim().toUpperCase()===run.shipToCode.toUpperCase())return true;
+          if(r.orderStatus==='open'&&r.customerNumber===run.customer&&(!run.shipToCode?r.shipping?.mode==='default':r.shipping?.mode==='alternate'&&String(r.shipping.code||'').trim().toUpperCase()===run.shipToCode.toUpperCase())&&(!run.externalDocumentNo||r.externalDocumentNo===run.externalDocumentNo)&&(!run.expectedCustomerName||r.customerName===run.expectedCustomerName))return true;
         }
       }
       await pause(250);
@@ -291,6 +301,8 @@ async function launchCreation(run) {
     if(!result?.ok || !/^S\d{5,15}$/.test(result.number||''))throw Error(result?.error || '客户选择结果不明确。');
     number=result.number;
     await chrome.storage.local.set({pendingCreation:{id:run.id,customer:run.customer,company:run.company,shipToCode:run.shipToCode,captureId:run.captureId,number}});
+    const actualKind=roxyOrderRules.classify(result.customerName);
+    if(actualKind!=='ordinary'&&actualKind!==run.customerKind)throw Error('BC 客户名称确认是特殊客户，但未选择对应规则；请人工核对。');
     if(run.shipToCode){
       await creationReport(run,{number,stage:'精确选择 Ship-to 地址'});
       if(!await creationGate(run,'42'))throw Error('BC 未在前台。');
@@ -298,22 +310,35 @@ async function launchCreation(run) {
       if(!ship?.ok||String(ship.code||'').toUpperCase()!==run.shipToCode.toUpperCase())throw Error(ship?.error||'Ship-to 选择结果不明确。');
     }
     if(!await creationGate(run,'42'))throw Error('BC 未在前台。');
+    if(run.customerKind==='ranch'){
+      run.expectedCustomerName=roxyOrderRules.ranchName(result.customerName,run.storeNumber);
+      await creationReport(run,{number,stage:'为大华订单 Customer Name 添加门店号'});
+      if(!await creationGate(run,'42'))throw Error('BC 未在前台。');
+      const named=await chrome.tabs.sendMessage(run.tabId,{type:'ROXY_CREATE_RANCH_NAME',runId:run.id,number,customer:run.customer,value:run.expectedCustomerName,original:result.customerName,store:run.storeNumber},{documentId:run.documentId});
+      if(!named?.ok||named.value!==run.expectedCustomerName)throw Error(named?.error||'大华 Customer Name 未核对。');
+    }
+    if(run.externalDocumentNo){
+      await creationReport(run,{number,stage:'填写 External Document No.'});
+      if(!await creationGate(run,'42'))throw Error('BC 未在前台。');
+      const doc=await chrome.tabs.sendMessage(run.tabId,{type:'ROXY_CREATE_EXTERNAL_DOC',runId:run.id,number,customer:run.customer,value:run.externalDocumentNo},{documentId:run.documentId});
+      if(!doc?.ok||doc.value!==run.externalDocumentNo)throw Error(doc?.error||'External Document No. 填写结果不明确。');
+    }
     // Ensure the bookmark exists and a separate lines probe recognizes the exact new card.
     const tab=await chrome.tabs.get(run.tabId);
     if(!new URL(tab.url).searchParams.get('bookmark'))throw Error('新订单编号已识别，但尚无保存书签。');
     const checks=await chrome.scripting.executeScript({target:{tabId:run.tabId,allFrames:true},files:['fill.js']});
-    const exact=checks.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order'&&f.result.documentNumber===number&&f.result.orderStatus==='open'&&f.result.emptyOrder===true&&f.result.customerReadable&&(!run.shipToCode?f.result.shipping?.mode==='default':f.result.shipping?.mode==='alternate'&&String(f.result.shipping?.code||'').trim().toUpperCase()===run.shipToCode.toUpperCase()));
+    const exact=checks.filter(f=>f.documentId&&f.result?.ready&&f.result.documentKind==='order'&&f.result.documentNumber===number&&f.result.orderStatus==='open'&&f.result.emptyOrder===true&&f.result.customerReadable&&(!run.expectedCustomerName||f.result.customerName===run.expectedCustomerName)&&(!run.externalDocumentNo||f.result.externalDocumentNo===run.externalDocumentNo)&&(!run.shipToCode?f.result.shipping?.mode==='default':f.result.shipping?.mode==='alternate'&&String(f.result.shipping?.code||'').trim().toUpperCase()===run.shipToCode.toUpperCase()));
     if(exact.length!==1)throw Error('新订单未通过空白行及所确认送货地址检查。');
-    if(run.shipToCode){
-      await creationReport(run,{number,stage:'独立读取已保存的 Ship-to'});
-      if(!await verifyCreatedShipping(run,number))throw Error('无法独立核对已保存的 Ship-to；禁止写入商品。');
+    if(run.shipToCode||run.externalDocumentNo){
+      await creationReport(run,{number,stage:'独立核对已保存的单头'});
+      if(!await verifyCreatedHeader(run,number))throw Error('无法独立核对已保存的 Ship-to 或 External Document No.；禁止写入商品。');
     }
     await chrome.storage.local.set({pendingCreation:null,lastCreatedCaptureId:run.captureId});
     await creationReport(run,{state:'created',number,stage:'订单已创建；转入商品填写'});
     await ordered(async()=>{
       if(creation!==run || run.cancelled)throw Error(run.reason||'任务已停止。');
       creation=undefined;
-      const next=await prepare({confirmed:true,kind:'order',orderNumber:number,first:run.first,captureId:run.captureId,crvRevision:run.crvRevision});
+      const next=await prepare({confirmed:true,kind:'order',orderNumber:number,first:run.first,captureId:run.captureId,crvRevision:run.crvRevision,customerKind:run.customerKind,shipToSelection:run.shipToCode,poNumber:run.poNumber,storeNumber:run.storeNumber});
       launch(next.run).catch(console.error);
     });
   } catch(e) {
