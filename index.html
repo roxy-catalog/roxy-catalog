@@ -859,7 +859,8 @@ async function doGenerateText(){
   const title='Roxy 订单 - '+(String(v.cur.name||'').trim()||v.cur.no)+' - '+dateText;
   showExportPreview(text);
   // iOS 备忘录没有网页直写接口：优先系统分享，分享菜单里可选备忘录。
-  if(navigator.share && (!navigator.canShare || navigator.canShare({title,text}))){
+  const isMobile=/iPhone|iPad|Android/i.test(navigator.userAgent);
+  if(isMobile && navigator.share && (!navigator.canShare || navigator.canShare({title,text}))){
     try{ await navigator.share({title,text}); return; }
     catch(e){ if(e && e.name==='AbortError') return; }
   }
