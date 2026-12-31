@@ -607,7 +607,7 @@ function stockHTML(sku, qty){
   const parts=[];
   if(m.onHand!=null) parts.push('库存 '+m.onHand+' '+esc(m.onHandUnit||m.baseUnit));
   if(m.avail!=null) parts.push('可取 '+m.avail+' '+esc(m.availUnit||m.baseUnit));
-  return `<div class="stock${warn?' warn':''}">${isOutOfStock(sku)?'<span class="out-badge">无货</span>':(warn?'⚠ 库存不足 · ':'')}${parts.join(' · ')}（BC 库存，Base UOM；购物车按箱，口径不同仅提醒，不拦截）</div>`;
+  return `<div class="stock${warn?' warn':''}">${isOutOfStock(sku)?'<span class="out-badge">无货</span>':(warn?'⚠ 库存不足 · ':'')}${parts.join(' · ')}（BC 库存）</div>`;
 }
 function bcDataHTML(sku){
   const iv=INVENTORY[sku]||{}; const units=UNIT_PRICES[sku]||{};
