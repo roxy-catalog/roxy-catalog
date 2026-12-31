@@ -855,7 +855,7 @@ function plainOrderText(cur, rows, dateText){
 async function doGenerateText(){
   const v=validateExport(); if(!v) return;
   const dateText=localDateText();
-  const text=orderPasteText(v.rows);
+  const text='客户：'+v.cur.no+(String(v.cur.name||'').trim()?' · '+String(v.cur.name).trim():'')+' · '+dateText+'\n'+orderPasteText(v.rows);
   const title='Roxy 订单 - '+(String(v.cur.name||'').trim()||v.cur.no)+' - '+dateText;
   showExportPreview(text);
   // iOS 备忘录没有网页直写接口：优先系统分享，分享菜单里可选备忘录。
