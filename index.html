@@ -93,7 +93,6 @@ body.guest header h1{margin:0;}
 .qty span{font-size:13px;color:#555}
 .card.detail-card .qty button{width:44px;height:44px}.card.detail-card .qty input{width:70px;height:44px;font-size:18px}
 .bar{flex-wrap:wrap}.bar .export{background:var(--gold);color:#222}
-#exportPreview{width:100%;min-height:150px;font-size:14px}
 @media (max-width:639px){.panel{margin-left:8px;margin-right:8px}.panel .grid{grid-template-columns:1fr}.qty{gap:2px}.qty button{width:26px;height:34px;font-size:18px}.qty input{width:38px;height:34px;font-size:15px;padding:1px}.qty span{display:none}.bar{gap:6px;padding-left:8px;padding-right:8px}.bar button{padding:11px 10px;font-size:14px}.bar span{min-width:0;font-size:13px}}
 body.guest .cats-wrap,body.guest .orderbar,body.guest .panel,body.guest .qty,body.guest #cart{display:none!important}
 .bar .cart{background:var(--brand);color:#fff}
@@ -229,19 +228,6 @@ header h1{display:none;}
     <button type="button" class="btn-main" id="custSave">保存客户</button>
   </div>
   <div id="customerList"></div>
-</section>
-<section class="panel" id="exportPanel">
-  <h2>导出订单</h2>
-  <div class="grid">
-    <label>当前客户<input id="exportCustomer" readonly></label>
-  </div>
-  <div class="actions">
-    <button type="button" class="btn-soft" id="emailOrder">发邮件</button>
-    <button type="button" class="btn-soft" id="smsOrder">发短信</button>
-    <button type="button" class="btn-main" id="generateText">生成文本</button>
-  </div>
-  <p style="font-size:14px;color:#555;line-height:1.5">导出只含四字段：Account Number、Item Number、Product Name、Quantity。「生成文本」生成订单纯文本，手机上可通过分享菜单存到备忘录，不支持分享时下载 .txt 并复制到剪贴板。购物车里的「复制粘贴文本」为订单粘贴格式（Type/空/No./空/Quantity/所选单位），在 BC 单据产品行第一格（Type）粘贴。Quote 已实测，Order 尚未实测。</p>
-  <textarea id="exportPreview" readonly placeholder="点上面任意导出按钮后，这里显示预览"></textarea>
 </section>
 <div class="list" id="list"></div>
 <div class="sharebox" id="sharebox">
@@ -824,12 +810,12 @@ document.addEventListener('roxy-bc-extension-request', () => {
   } catch(e) { detail={ok:false,error:'无法读取当前购物车'}; }
   document.dispatchEvent(new CustomEvent('roxy-bc-extension-response',{detail}));
 });
-function showExportPreview(text){ const ta=document.getElementById('exportPreview'); ta.value=text; document.getElementById('exportPanel').style.display='block'; }
+function showExportPreview(text){ /* 导出预览面板已删（与购物车核对清单重复），购物车内完成全部导出 */ }
 async function doCopyOrderPaste(){
   const v=validateExport(); if(!v) return;
   const text=orderPasteText(v.rows); showExportPreview(text);
   try{ await navigator.clipboard.writeText(text); alert('已复制粘贴文本，去 BC 订单产品行第一格（Type）按 Ctrl+V 粘贴；粘完对照下方核对清单的行数/数量/单位'+(isPublicMode()?'':'/预估金额')+'与 BC 行数'+(isPublicMode()?'':'/总价')); }
-  catch(e){ closeCart(); const ta=document.getElementById('exportPreview'); ta.focus(); ta.select(); alert('请长按文本框复制粘贴文本'); }
+  catch(e){ prompt('复制下面粘贴文本',text); }
 }
 function localDateText(d){
   d=d||new Date();
@@ -895,9 +881,6 @@ function doSmsOrder(){
 function initExport(){
   // 导出前先打开购物车核对，核对没问题再在购物车里真正导出
   document.getElementById('exportBtn2').onclick=openCart;
-  document.getElementById('emailOrder').onclick=doEmailOrder;
-  document.getElementById('smsOrder').onclick=doSmsOrder;
-  document.getElementById('generateText').onclick=doGenerateText;
   document.getElementById('cartEmailOrder').onclick=doEmailOrder;
   document.getElementById('cartSmsOrder').onclick=doSmsOrder;
   document.getElementById('cartGenerateText').onclick=doGenerateText;
