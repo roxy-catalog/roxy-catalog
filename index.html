@@ -642,8 +642,7 @@ function card(p, detail, idx){
     ${qtyHTML(key)}
     ${detail?stockHTML(p.sku, qtyOf(key)):''}
     ${detail?bcDataHTML(p.sku):''}
-    ${detail?`<textarea class="note price-only" data-sku="${esc(p.sku)}" placeholder="仅自己可见的备注" rows="2">${esc(notes[p.sku]||'')}</textarea>
-    ${quoteHTML(p.sku)}`:''}
+    ${detail?`<textarea class="note price-only" data-sku="${esc(p.sku)}" placeholder="仅自己可见的备注" rows="2">${esc(notes[p.sku]||'')}</textarea>`:''}
   </article>`;
 }
 let currentDetailProduct=null;
