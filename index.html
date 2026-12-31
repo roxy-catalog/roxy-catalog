@@ -719,7 +719,6 @@ function customerLabel(c){ const name=String(c.name||'').trim(); return name ? (
 function renderCustomers(){
   if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview();
   const cur=currentCustomer();
-  document.getElementById('exportCustomer').value = cur ? customerLabel(cur) : '未选择';
   const ccl=document.getElementById('currentCustomerLabel'); if(ccl) ccl.textContent = cur ? '当前客户：'+customerLabel(cur) : '';
   const cartEl=document.getElementById('cart'); if(cartEl && !cartEl.hidden) renderCartCustomer();
   document.getElementById('customerList').innerHTML = customerStore.customers.map(c=>`
