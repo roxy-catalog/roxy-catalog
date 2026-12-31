@@ -795,10 +795,10 @@ function toCSV(table){ return table.map(r=>r.map(v=>'"'+String(v==null?'':v).rep
 function orderText(cur, rows){
   return toTSV(orderTable(cur, rows));
 }
-// BC 产品行粘贴版（无表头，7 列）：Type | More Options(空) | No. | Description(空) | Variant Code | Quantity | 单位（每行所选，默认 CS）。
-// 原 6 列（无 Variant）于 2026-12-23 在 Production Quote 实测通过；2026-12-30 按当前行布局（Variant Code 在 Description 与 Quantity 之间）改为 7 列，待真实粘贴验证。
+// BC 产品行粘贴版（无表头，6 列）：Type | 空 | No. | Variant Code(无则空) | Quantity | 单位（每行所选，默认 CS）。
+// 6 列于 2026-12-23 在 Production Quote 实测通过；2026-12-30 改 7 列（多一空列）后 2026-12-31 Eric 实测失败：数量落进 Unit、单位落进 Location，整批 0 行。BC 粘贴映射比可见列少一列，Variant 占第 4 列、不再加空列。
 function orderPasteText(rows){
-  return rows.map(({p,qty,unit})=>['Item','',p.sku,'',variantOf(p),qty,unit||unitOf(keyOf(p))].join('\t')).join('\n');
+  return rows.map(({p,qty,unit})=>['Item','',p.sku,variantOf(p),qty,unit||unitOf(keyOf(p))].join('\t')).join('\n');
 }
 function pasteCheckText(rows){
   const t=cartTotals(rows);
