@@ -10,7 +10,11 @@
 *{box-sizing:border-box}
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif;background:var(--bg);color:var(--ink);}
 header{position:sticky;top:0;z-index:6;background:var(--brand);color:#fff;padding:12px 16px 14px;padding-top:max(12px,env(safe-area-inset-top));}
-header h1{margin:0 0 8px;font-size:16px;font-weight:700;}
+header h1{margin:0;font-size:16px;font-weight:700;}
+.titlerow{display:flex;align-items:baseline;gap:14px;max-width:1180px;margin:0 auto 8px;}
+.title-actions{display:flex;gap:12px;}
+.title-actions button{border:0;background:transparent;color:rgba(255,255,255,.85);font-size:13px;font-weight:600;padding:0;cursor:pointer;}
+body.guest .title-actions{display:none!important;}
 .search{display:flex;gap:8px}
 .search input{flex:1;border:0;border-radius:10px;padding:10px 12px;font-size:16px;}
 .search button{border:0;background:var(--gold);color:#222;font-weight:700;border-radius:10px;padding:10px 14px;font-size:14px}
@@ -42,7 +46,7 @@ header h1{margin:0 0 8px;font-size:16px;font-weight:700;}
 .quote .hint{font-size:12px;color:#1f4e3d;line-height:1.4;}
 .quote .warn{color:#8a4b08;}
 
-header h1,.search{max-width:1180px;margin-left:auto;margin-right:auto;}
+.search{max-width:1180px;margin-left:auto;margin-right:auto;}
 .card.compact{cursor:pointer;padding:10px 10px 12px;}
 .card.compact:hover{box-shadow:0 8px 22px rgba(0,0,0,.14);}
 .card.compact img.prod{min-height:150px;max-height:210px;}
@@ -179,16 +183,15 @@ body.guest #scanOverlay{display:none!important}
 html.mode-public header{background:#1e7a3c;}
 html.mode-private header{background:#7a1f2b;}
 html.mode-public .price-only{display:none!important;}
-.modebar{display:flex;align-items:center;justify-content:space-between;gap:10px;max-width:1180px;margin:0 auto 10px;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.65);border-radius:12px;padding:8px 10px;}
-#modeBanner{font-size:16px;font-weight:800;letter-spacing:.02em;}
-#modeToggle{border:0;border-radius:10px;background:#fff;color:#222;font-weight:800;font-size:15px;padding:11px 16px;min-height:44px;cursor:pointer;white-space:nowrap;}
-body.guest .modebar{display:none!important;}
+.topbar{display:flex;gap:8px;justify-content:flex-end;align-items:center;max-width:1180px;margin:0 auto 10px;}
+#currentCustomerLabel{font-size:15px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.topbar button{border:0;border-radius:10px;background:#fff;color:#222;font-weight:800;font-size:15px;padding:11px 14px;min-height:44px;cursor:pointer;white-space:nowrap;}
+body.guest .topbar{display:none!important;}
 @media (max-width:640px){
 header{padding:8px 10px 8px;padding-top:max(8px,env(safe-area-inset-top));}
 header h1{display:none;}
-.modebar{margin-bottom:7px;padding:5px 7px;border-radius:10px;}
-#modeBanner{font-size:15px;}
-#modeToggle{padding:8px 12px;min-height:40px;font-size:14px;}
+.topbar{margin-bottom:7px;}
+.topbar button{padding:8px 12px;min-height:40px;font-size:14px;}
 .search{gap:6px;}
 .search input{padding:9px 10px;min-width:0;}
 .search button{padding:9px 11px;min-height:42px;}
@@ -200,10 +203,10 @@ header h1{display:none;}
 </head>
 <body>
 <header>
-  <h1>Roxy Trading 产品查询</h1>
-  <div class="modebar"><span id="modeBanner">隐私模式 · 价格可见</span><button type="button" id="modeToggle" aria-pressed="false">切到公共模式</button></div>
+  <div class="titlerow"><h1>Roxy Trading 产品查询</h1><span class="title-actions"><button type="button" id="expNotes">备份</button><button type="button" id="impNotes">恢复</button><button type="button" id="syncBtn">云同步</button></span></div>
+  <div class="topbar"><span id="currentCustomerLabel"></span><button type="button" id="customerBtn">客户资料</button><button type="button" id="modeToggle" aria-pressed="false" title="点一下切换公共/隐私模式">隐私模式</button></div>
   <form class="search" id="f">
-    <input id="q" type="search" placeholder="SKU / 粉面 / 芒果 / fishball" autofocus>
+    <input id="q" type="search" placeholder="请输入：SKU/中文/English" autofocus>
     <button type="submit">搜索</button>
     <button type="button" id="scanBtn">扫码</button>
   </form>
@@ -211,37 +214,17 @@ header h1{display:none;}
 </header>
 <div class="meta">
   <span id="meta">准备搜索</span>
-  <span>
-    <button type="button" id="selAll">全选本页</button>
-    <button type="button" id="expNotes">备份备注</button>
-    <button type="button" id="impNotes">恢复备注</button>
-    <button type="button" id="syncBtn">云同步</button>
-    <input id="impFile" type="file" accept="application/json,.json" hidden>
-  </span>
+  <input id="impFile" type="file" accept="application/json,.json" hidden>
 </div>
 
-<div class="orderbar" id="orderbar">
-  <select id="customerSelect" aria-label="选择客户"></select>
-  <button type="button" class="btn-soft" id="customerBtn">客户资料</button>
-  <button type="button" class="btn-main" id="exportBtn">导出订单</button>
-</div>
 <section class="panel" id="customerPanel">
   <h2>客户资料（只存在这台手机/浏览器）</h2>
   <div class="grid">
     <label>客户号码 *<input id="custNo" placeholder="例如 100139"></label>
     <label>客户名称<input id="custName" placeholder="客户/门店名称（选填）"></label>
-    <label>联系人<input id="custContact" placeholder="联系人姓名"></label>
-    <label>电话<input id="custPhone" type="tel" placeholder="电话"></label>
-    <label>邮箱<input id="custEmail" type="email" placeholder="发邮件导出时使用"></label>
-    <label>Ship-to Code<input id="custShipTo" placeholder="BC 已存地址 code"></label>
-    <label class="full">地址<textarea id="custAddress" rows="2" placeholder="门店地址"></textarea></label>
   </div>
   <div class="actions">
     <button type="button" class="btn-main" id="custSave">保存客户</button>
-    <button type="button" class="btn-soft" id="custNew">新增/清空</button>
-    <button type="button" class="btn-soft" id="custExport">备份客户</button>
-    <button type="button" class="btn-soft" id="custImportBtn">恢复客户</button>
-    <input id="custImportFile" type="file" accept="application/json,.json" hidden>
   </div>
   <div id="customerList"></div>
 </section>
@@ -281,42 +264,8 @@ header h1{display:none;}
     <div class="cart-foot">
       <div class="cart-summary" id="cartSummary"></div>
       <div class="cart-actions">
-        <button type="button" class="btn-soft" id="cartContinue">继续选品</button>
-        <button type="button" class="btn-soft" id="cartNewOrderBtn">新建订单</button>
-        <button type="button" class="btn-main" id="cartExportBtn">没问题，导出订单</button>
+        <button type="button" class="btn-main" id="cartExportBtn">导出订单</button>
       </div>
-      <div class="cart-actions"><button type="button" class="btn-soft" id="bcPreviewBtn">准备 BC 报价单</button></div>
-      <section id="bcPreviewPanel" hidden aria-label="BC 报价单预览" style="margin:10px 0;padding:12px;background:#f5f8ef;border:1px solid #b8c9b6;border-radius:10px">
-        <strong>BC Sales Quote 本地预览</strong>
-        <p id="bcPreviewSummary" role="status"></p>
-        <div id="bcPreviewDetails" style="font-size:13px;line-height:1.5"></div>
-        <div class="cart-actions">
-          <button type="button" class="btn-soft" id="bcPreviewCopyCustomer" disabled>复制客户编号</button>
-          <a class="btn-soft" id="bcOpenWorkspace" target="_blank" rel="noopener noreferrer" hidden>打开 BC Sales Quotes ↗</a>
-          <button type="button" class="btn-main" id="bcPreviewCopy" disabled>复制六列商品行</button>
-        </div>
-        <p id="bcPreviewNextStep" style="font-size:12px"></p>
-        <p id="bcPreviewCopyStatus" role="status" style="font-size:12px"></p>
-        <div id="bcCustomerFallback" hidden>
-          <label for="bcCustomerText">手动复制客户编号（Ctrl+C）</label>
-          <input id="bcCustomerText" type="text" readonly>
-        </div>
-        <details>
-          <summary>配置 BC 报价单入口</summary>
-          <form id="bcWorkspaceForm">
-            <label for="bcWorkspaceUrl">公司 BC 网页链接（仅保存于此浏览器）</label>
-            <input id="bcWorkspaceUrl" type="url" autocomplete="off" spellcheck="false" style="width:100%">
-            <button type="submit" class="btn-soft">保存入口</button>
-            <button type="button" class="btn-soft" id="bcWorkspaceClear">清除入口</button>
-            <p id="bcWorkspaceStatus" role="status" style="font-size:12px"></p>
-          </form>
-        </details>
-        <details><summary>BC 粘贴后核对清单</summary><div id="bcPreviewChecklist" style="white-space:pre-wrap;font-size:12px;line-height:1.6"></div></details>
-        <details><summary>查看六列粘贴内容</summary><textarea id="bcPreviewPaste" readonly rows="5" aria-label="BC 六列粘贴内容" style="width:100%;font-family:monospace;font-size:12px"></textarea></details>
-        <details><summary>查看模拟 JSON</summary>
-        <label for="bcPreviewJson">模拟 JSON（仅在本机显示）</label>
-        <textarea id="bcPreviewJson" readonly rows="9" style="width:100%;font-family:monospace;font-size:12px"></textarea></details>
-      </section>
       <div class="cart-actions" id="cartExportActions">
         <div class="export-main"><button type="button" class="btn-main" id="cartCopyPasteMain">复制粘贴文本</button><button type="button" class="btn-main" id="cartGenerateText">生成文本（订单格式）</button></div>
         <details class="more-export"><summary>更多方式</summary><div class="more-grid">
@@ -331,10 +280,9 @@ header h1{display:none;}
 </div>
 <div class="bar">
   <span id="cnt">已选 0</span>
-  <button class="new-order" type="button" id="newOrderBtn">新建订单</button>
-  <button class="clear" type="button" id="clear">取消选择</button>
-  <button class="share" type="button" id="share">分享选中</button>
+  <button class="new-order" type="button" id="newOrderBtn">一键清除</button>
   <button class="cart" type="button" id="cartBtn">购物车</button>
+  <button class="share" type="button" id="share">分享选中</button>
   <button class="export" type="button" id="exportBtn2">导出订单</button>
 </div>
 
@@ -356,16 +304,26 @@ const $meta = document.getElementById('meta');
 const $f = document.getElementById('f');
 const $cnt = document.getElementById('cnt');
 const selected = new Set();
+// 同一 SKU 多口味（Variant）：103020A 七种、103036A 五种口味对应 BC Variant Code（按条码区分，2026-12-30 用户截图确认）
+const VARIANT_BY_BARCODE={'065717577320':'FIVE SPICE','065717577344':'HOT','065717577368':'EXTRA HOT','065717818508':'FRUIT','065717818522':'HOT FRUIT','065717447937':'SATAY','065717148926':'HOT TW','065717579317':'FIVE SPICE','065717579355':'EXTRA HOT','065717827517':'FRUIT','065717827531':'HOT FRUIT','065717359001':'A. PULLED'};
+const DUP_SKUS=new Set(); { const seen={}; PRODUCTS.forEach(p=>{ if(seen[p.sku]) DUP_SKUS.add(p.sku); seen[p.sku]=1; }); }
+// BC 最小单位（Base Unit of Measure），2026-12-28 库存采集 880 SKU；整箱 CS 之外可按此单位下单
+const UOM_BY_SKU={"101103A": "PK", "101104A": "PK", "101107A": "PK", "101108A": "PK", "101120A": "PK", "101124A": "PK", "101126A": "PK", "101129A": "PK", "101130A": "PK", "101131A": "PK", "101132A": "TN", "101133A": "PK", "101136A": "PK", "101137A": "BG", "101138A": "BG", "101151A": "PK", "101153A": "PK", "101164A": "PK", "101166A": "PK", "101253A": "BX", "101254A": "BX", "101260A": "PK", "101263A": "PK", "101264A": "PK", "101265A": "PK", "101266A": "PK", "101267A": "PK", "101277A": "PK", "101278A": "PK", "101279A": "BX", "101280A": "PK", "101281A": "PK", "101282A": "PK", "101283A": "BX", "101284A": "BX", "101285A": "PK", "101286A": "PK", "101288A": "PK", "101289A": "PK", "101290A": "PK", "101292A": "PK", "101293A": "PK", "101296A": "JR", "101297A": "JR", "101298A": "PK", "101402A": "BX", "101403A": "BX", "101404A": "BX", "101405A": "BX", "101406A": "BX", "101440A": "PK", "102001A": "PK", "102005A": "PK", "102006A": "PK", "102008A": "PK", "102009A": "BG", "102049A": "PK", "102050A": "PK", "102051A": "PK", "102055A": "PK", "102056A": "PK", "102082A": "TN", "102083A": "TN", "102085A": "TN", "102127A": "BX", "102128A": "BX", "102129A": "BX", "102131A": "PK", "102132A": "PK", "102148A": "PK", "102149A": "PK", "102150A": "PK", "102151A": "PK", "102152A": "PK", "102153A": "TN", "102155A": "TN", "102156A": "TN", "102165A": "PK", "102166A": "BX", "102167A": "BX", "102168A": "BX", "102169A": "BX", "102173A": "PK", "102197A": "PK", "102198A": "PK", "102199A": "PK", "102250A": "PK", "102251A": "PK", "102252A": "PK", "102253A": "PK", "102260A": "PK", "102261A": "PK", "102262A": "PK", "102263A": "PK", "102281A": "PK", "102282A": "PK", "102283A": "PK", "102291A": "PK", "102292A": "PK", "102293A": "PK", "102294A": "PK", "102295A": "PK", "102296A": "PK", "102301A": "PK", "102302A": "PK", "102303A": "PK", "102500A": "BX", "102501A": "BX", "102502A": "BX", "102505A": "BX", "103001A": "BX", "103003A": "PK", "103005A": "PK", "103006A": "PK", "103010A": "LB", "103020A": "PK", "103036A": "PK", "103052A": "PK", "103054A": "PK", "103055B": "LB", "103056B": "LB", "103059A": "PK", "103061B": "LB", "103070A": "PK", "103071A": "PK", "103072B": "LB", "103075A": "PK", "103076A": "PK", "103077A": "PK", "103078A": "PK", "103079A": "PK", "103080A": "PK", "103083A": "PK", "103091A": "PK", "103092A": "BG", "103093A": "BG", "103095A": "PK", "103101A": "PK", "103102A": "PK", "103103A": "PK", "103117B": "PK", "105038A": "PK", "105051A": "PK", "105052A": "PK", "105053A": "PK", "105054A": "PK", "105056A": "PK", "105057A": "PK", "105058A": "PK", "105059A": "PK", "105060A": "PK", "105089A": "PK", "105090A": "PK", "105110A": "PK", "105117A": "TN", "105118A": "TN", "105119A": "TN", "105128A": "BT", "105135A": "TN", "105136A": "TN", "105145A": "PK", "105146A": "PK", "105147A": "PK", "105148A": "PK", "105149A": "PK", "105161A": "EA", "105162A": "EA", "105163A": "EA", "105164A": "EA", "105165A": "EA", "105166A": "EA", "105167A": "EA", "105168A": "EA", "105169A": "EA", "106021A": "JR", "106026A": "BT", "106027A": "BT", "106029A": "BT", "106030A": "BT", "106031A": "BT", "106032A": "BT", "106036A": "BT", "106038A": "BT", "106039A": "BT", "106052A": "BT", "106053A": "BT", "106055A": "BT", "106066A": "BT", "106071A": "BT", "106072A": "BT", "106073A": "BT", "106074A": "BT", "106077A": "BT", "106078A": "BT", "106080A": "BT", "106081A": "BT", "106088A": "BX", "106100A": "TN", "106101A": "TN", "106102A": "TN", "106103A": "JR", "106104A": "TN", "106105A": "JR", "106108A": "JR", "106111A": "TN", "106114A": "JR", "106116A": "TN", "106118A": "JR", "106119A": "TN", "106122A": "PK", "106123A": "PK", "106124A": "PK", "106125A": "PK", "106141A": "JR", "106142A": "JR", "106143A": "JR", "106145A": "JR", "106146A": "JR", "106147A": "JR", "106148A": "JR", "106149A": "JR", "106150A": "JR", "106151A": "JR", "106152A": "JR", "106153A": "JR", "106154A": "JR", "106155A": "JR", "106159A": "JR", "106183A": "JR", "106184A": "JR", "106191A": "JR", "106192A": "JR", "106193A": "JR", "106207A": "BT", "106211A": "BT", "106212A": "BT", "106213A": "BT", "106231A": "BT", "106232A": "BT", "106233A": "PK", "106234A": "PK", "106235A": "PK", "106236A": "PK", "106237A": "BX", "106238A": "PK", "106239A": "BX", "106240A": "PK", "106241A": "PK", "106242A": "BX", "106243A": "PK", "106270A": "JR", "106291A": "JR", "106292A": "JR", "106293A": "JR", "106294A": "JR", "106301A": "JR", "106302A": "JR", "106303A": "PK", "106304A": "JR", "106305A": "JR", "106306A": "JR", "106307A": "JR", "106312A": "JR", "106313A": "JR", "106314A": "JR", "106315A": "BG", "106316A": "JR", "106317A": "JR", "106318A": "JR", "106319A": "JR", "106320A": "JR", "106321A": "JR", "106322A": "JR", "106323A": "CN", "106324A": "CN", "106325A": "CN", "106326A": "CN", "106327A": "JR", "106328A": "JR", "106329A": "JR", "106330A": "JR", "106331A": "JR", "106332A": "JR", "106333A": "JR", "106336A": "JR", "106337A": "JR", "106338A": "JR", "106339A": "JR", "106342A": "JR", "106343A": "JR", "106348A": "BT", "106349A": "CN", "106351A": "JR", "106352A": "JR", "106353A": "JR", "106359A": "BT", "106366A": "JR", "106367A": "JR", "106368A": "JR", "106369A": "JR", "106370A": "JR", "106371A": "BT", "106372A": "BT", "106373A": "JR", "106375A": "JR", "106376A": "BT", "106377A": "JR", "106383A": "BT", "106385A": "BT", "106386A": "BT", "106388A": "BT", "106395A": "BT", "106396A": "JR", "106397A": "BT", "106399A": "CN", "106401A": "CN", "106402A": "CN", "106403A": "CN", "106404A": "CN", "106405A": "JR", "106406A": "CN", "106407A": "CN", "106408A": "CN", "106409A": "CN", "106411A": "CN", "106412A": "CN", "106413A": "CN", "106414A": "CN", "106421A": "PK", "106422A": "PK", "106424A": "PK", "106427A": "PK", "106428A": "PK", "106429A": "PK", "106430A": "PK", "106432A": "PK", "106433A": "PK", "106441A": "JR", "106442A": "JR", "106443A": "JR", "106444A": "JR", "106564A": "BT", "106565A": "BT", "106567A": "BT", "106568A": "BT", "106569A": "BT", "106570A": "BT", "106572A": "BT", "106573A": "BT", "106701A": "JR", "106702A": "JR", "106703A": "JR", "106704A": "JR", "106705A": "JR", "106706A": "JR", "106707A": "JR", "106709A": "JR", "106710A": "JR", "106712A": "JR", "106713A": "JR", "106715A": "JR", "106716A": "JR", "106717A": "JR", "106721A": "JR", "106723A": "JR", "106726A": "JR", "106727A": "JR", "106729A": "JR", "106730A": "JR", "106731A": "JR", "106732A": "JR", "106801A": "PK", "106802A": "PK", "106803A": "PK", "106804A": "PK", "106805A": "PK", "107001A": "PK", "107002A": "PK", "107003A": "PK", "107004A": "PK", "107005A": "PK", "107007A": "PK", "107008A": "PK", "107009A": "PK", "107010A": "PK", "107011A": "BX", "107013A": "PK", "107027A": "PK", "107029A": "PK", "107030A": "PK", "107038A": "BX", "107063A": "PK", "107064A": "PK", "107065A": "PK", "107069A": "PK", "107070A": "PK", "107074A": "PK", "107080A": "PK", "107088A": "PK", "107093A": "PK", "107094A": "PK", "107099A": "PK", "107103A": "PK", "107106A": "PK", "107108A": "PK", "107111A": "PK", "107112A": "PK", "107113A": "PK", "107131A": "PK", "107132A": "BX", "107135A": "BX", "107136A": "PK", "107137A": "PK", "107138A": "BX", "107139A": "BX", "107149A": "PK", "108050A": "PK", "108053A": "PK", "108056A": "PK", "108058A": "PK", "108066A": "PK", "108068A": "PK", "108070A": "PK", "108072A": "PK", "108074A": "PK", "108075A": "PK", "108077A": "PK", "108098A": "BX", "108105A": "PK", "108108A": "BG", "108109A": "BG", "108110A": "BG", "108121A": "PK", "108122A": "PK", "108123A": "PK", "108125A": "PK", "108126A": "PK", "108127A": "PK", "108128A": "PK", "108129A": "PK", "108131A": "BG", "108132A": "BG", "108133A": "BG", "108136A": "PK", "108137A": "PK", "108138A": "PK", "108139A": "PK", "108141A": "PK", "108142A": "BX", "108143A": "BX", "108144A": "PK", "108151A": "BT", "108155A": "PK", "108156A": "PK", "108157A": "PK", "108158A": "PK", "108161A": "BX", "108162A": "BX", "108163A": "BX", "108164A": "BX", "108166A": "BX", "108167A": "BX", "108168A": "BT", "108170A": "BT", "108171A": "BT", "108172A": "BT", "108173A": "BT", "108174A": "BT", "108175A": "BT", "108176A": "BT", "108177A": "BT", "108178A": "BT", "108179A": "BT", "108180A": "BT", "108181A": "PK", "108182A": "PK", "108183A": "PK", "108184A": "PK", "108185A": "PK", "108186A": "PK", "108187A": "PK", "108190A": "PK", "108191A": "PK", "108192A": "PK", "108193A": "PK", "108194A": "PK", "108201A": "PK", "108202A": "PK", "108211A": "PK", "108212A": "PK", "109026A": "PK", "109027A": "PK", "109028A": "PK", "109029A": "PK", "109035A": "PK", "109036A": "PK", "109087A": "PK", "109088A": "PK", "109089A": "PK", "109105A": "PK", "110007A": "CN", "110013A": "CN", "110051A": "PK", "110052A": "PK", "110053A": "PK", "110054A": "PK", "110055A": "PK", "110076A": "CN", "110077A": "CN", "110078A": "CN", "110082A": "CN", "110083A": "CN", "110086A": "CN", "110087A": "CN", "110088A": "CN", "110089A": "CN", "110090A": "CN", "110091A": "CN", "110092A": "CN", "110093A": "CN", "110094A": "CN", "110105A": "CN", "110149A": "CN", "110167A": "BT", "110168A": "BT", "110169A": "BT", "110170A": "BT", "110171A": "BT", "110175A": "BT", "110192A": "BT", "110193A": "BT", "110194A": "BT", "111000A": "BT", "111003A": "BT", "111005A": "BT", "111006A": "BT", "111008A": "BT", "111012A": "BT", "111013A": "BT", "111017A": "BT", "111019A": "BT", "111020A": "BT", "111021A": "BT", "111022A": "BT", "111023A": "BT", "111025A": "BT", "111026A": "BT", "111033A": "BT", "111034A": "BT", "111035A": "BT", "111036A": "BT", "111041A": "BX", "111042A": "BX", "111043A": "BX", "111044A": "BX", "111047A": "BX", "111048A": "BX", "111066A": "CN", "111067A": "CN", "111081A": "BX", "111082A": "BX", "111083A": "BX", "111084A": "BX", "111086A": "BX", "111087A": "BX", "111088A": "BX", "111089A": "BX", "111090A": "BX", "111091A": "BX", "111096A": "BT", "111097A": "BT", "111098A": "BT", "111099A": "BT", "111105A": "BT", "111106A": "BT", "111107A": "BT", "111108A": "BT", "111110A": "BT", "111111A": "BT", "111160A": "BT", "111161A": "BT", "111163A": "BT", "111164A": "BT", "111166A": "BT", "111167A": "BT", "111168A": "BT", "111180A": "CN", "111182A": "CN", "111183A": "CN", "111187A": "TN", "111189A": "TN", "111191A": "TN", "111192A": "PK", "111193A": "TN", "111195A": "TN", "111196A": "TN", "111197A": "TN", "111221A": "JR", "111224A": "DM", "111228A": "JR", "111230A": "JR", "111261A": "PK", "111262A": "PK", "111263A": "PK", "111265A": "PK", "111266A": "PK", "111267A": "PK", "111292A": "BT", "111293A": "BT", "111294A": "BT", "111295A": "BT", "111296A": "BT", "111297A": "BT", "111298A": "BT", "111299A": "BT", "111303A": "PK", "111304A": "PK", "111306A": "PK", "111307A": "PK", "111312A": "BG", "111317A": "PK", "111319A": "PK", "111322A": "PK", "111325A": "PK", "111326A": "BG", "111327A": "BG", "111328A": "BG", "111329A": "BG", "111330A": "BG", "111331A": "BG", "111332A": "BG", "111337A": "PK", "111341A": "BG", "111342A": "BG", "111361A": "BG", "111362A": "BG", "111501A": "CN", "111504A": "CN", "111506A": "CN", "111507A": "PK", "111509A": "BT", "111511A": "BT", "111513A": "JR", "111514A": "JR", "111515A": "JR", "111516A": "JR", "111522A": "PK", "111523A": "PK", "111524A": "PK", "111531A": "PK", "111532A": "PK", "111533A": "PK", "111534A": "PK", "111536A": "BT", "111538A": "PK", "111540A": "PK", "111541A": "PK", "111542A": "PK", "111543A": "PK", "111545A": "PK", "111546A": "PK", "111547A": "PK", "111548A": "PK", "111549A": "PK", "111550A": "PK", "111551A": "PK", "111558A": "PK", "111559A": "PK", "111560A": "CN", "111561A": "CN", "111562A": "CN", "111563A": "CN", "111564A": "CN", "111565A": "CN", "111566A": "CN", "111567A": "CN", "111569A": "CN", "111572A": "CN", "111575A": "CN", "111576A": "CN", "111577A": "CN", "111578A": "CN", "111579A": "CN", "111585A": "BX", "111586A": "BX", "111587A": "BX", "111588A": "BX", "111589A": "BX", "111590A": "BX", "112002A": "PK", "112005A": "PK", "112010A": "PK", "112014A": "PK", "112019A": "PK", "112020A": "BG", "112028A": "PK", "112032A": "PK", "112034A": "PK", "112036A": "PK", "112068A": "PK", "112101A": "PK", "112102A": "BG", "112105A": "PK", "112106A": "BG", "112108A": "PK", "112109A": "PK", "112110A": "PK", "112111A": "PK", "112113A": "BG", "112114A": "PK", "112116A": "BG", "112117A": "PK", "112118A": "PK", "112121A": "BG", "112122A": "PK", "112123A": "PK", "112133A": "PK", "112136A": "PK", "112139A": "PK", "112303A": "BG", "112304A": "BG", "112305A": "BG", "112312A": "BG", "112313A": "BG", "112338A": "PK", "113000A": "PK", "113001A": "PK", "113002A": "PK", "113003A": "PK", "113004A": "PK", "113005A": "PK", "113006A": "PK", "113007A": "PK", "113008A": "PK", "113009A": "PK", "113010A": "PK", "113011A": "PK", "113012A": "PK", "113013A": "PK", "113014A": "PK", "113015A": "PK", "113016A": "PK", "113017A": "PK", "113018A": "PK", "113019A": "PK", "113020A": "PK", "113021A": "PK", "113022A": "PK", "113023A": "PK", "113025A": "PK", "113026A": "PK", "113027A": "BT", "113028A": "PK", "113029A": "PK", "113030A": "PK", "113031A": "PK", "113033A": "BT", "113034A": "BT", "113035A": "PK", "113037A": "PK", "113039A": "PK", "113040A": "PK", "113042A": "PK", "113043A": "PK", "113044A": "PK", "113045A": "BX", "113046A": "BX", "113047A": "PK", "113048A": "PK", "114001A": "BG", "114002A": "BG", "114053A": "BX", "114060A": "BX", "114080A": "BX", "114082A": "BX", "114083A": "BX", "114084A": "BX", "114085A": "BX", "114086A": "JR", "114087A": "JR", "114088A": "JR", "114089A": "JR", "114090A": "JR", "114091A": "JR", "114092A": "JR", "114094A": "JR", "114095A": "JR", "114110A": "BX", "114111A": "BX", "114112A": "BX", "115121A": "BT", "115122A": "BT", "115123A": "BX", "115131A": "BX", "115132A": "BX", "115133A": "BX", "115134A": "BX", "115135A": "BX", "115136A": "BX", "116066A": "JR", "116067A": "JR", "116078A": "BX", "116119A": "BX", "116120A": "BX", "116121A": "BX", "116122A": "BX", "116123A": "BX", "116142B": "BG", "116151B": "BG", "116152A": "PK", "116153A": "PK", "116153B": "BG", "116154A": "PK", "116155A": "PK", "116156A": "PK", "116156B": "BG", "116157A": "PK", "116158A": "PK", "116160A": "PK", "116160B": "BG", "116162A": "PK", "116164A": "PK", "116164B": "BG", "116165A": "PK", "116165B": "BG", "116166A": "PK", "116166B": "BG", "116168A": "PK", "116169A": "PK", "116169B": "BG", "116170A": "PK", "116171A": "PK", "116203A": "BX", "116204A": "BX", "116219A": "BX", "116391A": "PK", "116392A": "PK", "116393A": "PK", "116394A": "PK", "116395A": "PK", "116396A": "PK", "116397A": "PK", "116398A": "PK", "116399A": "PK", "116400A": "PK", "116401A": "PK", "116402A": "PK", "116403A": "PK", "116404A": "PK", "116406A": "PK", "116407A": "PK", "116408A": "PK", "116409A": "PK", "116412A": "BG", "116415A": "PK", "116416A": "PK", "116417A": "PK", "116418A": "PK", "116505A": "BX", "116506A": "LB", "116507A": "LB", "116510A": "LB", "116511A": "LB", "116801A": "BX", "116802A": "BX", "116803A": "BX", "116804A": "BX", "116805A": "BX", "116808A": "BX", "116809A": "BX", "116810A": "BX", "116811A": "BX", "116812A": "BX", "116813A": "BX", "117132A": "PK", "117200A": "PK", "117209A": "PK", "354066A": "PK", "354067A": "PC", "354069A": "PC"};
+// BC 各单位售价不嵌页面：随备份 JSON 恢复到本地 localStorage（roxy_unit_prices）
+let UNIT_PRICES={}; try{ UNIT_PRICES=JSON.parse(localStorage.getItem('roxy_unit_prices')||'{}'); }catch(e){}
+function variantOf(p){ return VARIANT_BY_BARCODE[p.barcode]||''; }
+function keyOf(p){ return DUP_SKUS.has(p.sku) ? p.sku+'|'+(p.barcode||p.name||'') : p.sku; }
+function skuOfKey(k){ return String(k).split('|')[0]; }
 let currentRows = [];
 const notes = JSON.parse(localStorage.getItem('roxy_notes')||'{}');
 const quotes = JSON.parse(localStorage.getItem('roxy_quotes')||'{}');
 const quantities = JSON.parse(localStorage.getItem('roxy_quantities')||'{}');
 const units = JSON.parse(localStorage.getItem('roxy_units')||'{}');
-(JSON.parse(localStorage.getItem('roxy_selected')||'[]')).forEach(sku=>selected.add(sku));
-Object.keys(quantities).forEach(sku=>{ if(+quantities[sku]>0) selected.add(sku); });
+(JSON.parse(localStorage.getItem('roxy_selected')||'[]')).forEach(k=>{ if(!DUP_SKUS.has(k)) selected.add(k); });
+Object.keys(quantities).forEach(k=>{ if(DUP_SKUS.has(k)){ delete quantities[k]; return; } if(+quantities[k]>0) selected.add(k); });
 function saveOrderState(){ localStorage.setItem('roxy_quantities', JSON.stringify(quantities)); localStorage.setItem('roxy_selected', JSON.stringify([...selected])); localStorage.setItem('roxy_units', JSON.stringify(units)); }
 function unitOf(sku){ const u=String(units[sku]||'CS').toUpperCase(); return /^[A-Z]{1,4}$/.test(u)?u:'CS'; }
-function unitSelectHTML(sku){ const cur=unitOf(sku); const opts=['CS','PK']; const base=noteMeta(sku).baseUnit; if(base && !opts.includes(base)) opts.push(base); if(!opts.includes(cur)) opts.push(cur); return `<select class="unit-select" data-unit-sku="${esc(sku)}" aria-label="录单单位">${opts.map(u=>`<option value="${u}"${u===cur?' selected':''}>${u}</option>`).join('')}</select>`; }
+function unitSelectHTML(key,sku){ const cur=unitOf(key); const opts=['CS','PK']; const base=(UOM_BY_SKU[sku||skuOfKey(key)]||noteMeta(sku||skuOfKey(key)).baseUnit||''); if(base && !opts.includes(base)) opts.push(base); Object.keys(UNIT_PRICES[sku||skuOfKey(key)]||{}).forEach(u=>{ if(!opts.includes(u)) opts.push(u); }); if(!opts.includes(cur)) opts.push(cur); return `<select class="unit-select" data-unit-sku="${esc(key)}" aria-label="录单单位">${opts.map(u=>`<option value="${u}"${u===cur?' selected':''}>${u}</option>`).join('')}</select>`; }
 let customerStore;
 try{ customerStore = JSON.parse(localStorage.getItem('roxy_customers')||'null'); }catch(e){ customerStore = null; }
 if(!customerStore || !Array.isArray(customerStore.customers)){
@@ -471,10 +429,10 @@ document.getElementById('syncSave').onclick = async ()=>{
 };
 pullCloud();
 document.getElementById('expNotes').onclick = ()=>{
-  const blob = new Blob([JSON.stringify({notes:notes, quotes:quotes}, null, 2)], {type:'application/json'});
+  const blob = new Blob([JSON.stringify({notes:notes, quotes:quotes, customers:customerStore, prices:UNIT_PRICES}, null, 2)], {type:'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'roxy-notes.json';
+  a.download = 'roxy-backup.json';
   a.click();
 };
 document.getElementById('impNotes').onclick = ()=> document.getElementById('impFile').click();
@@ -486,13 +444,22 @@ document.getElementById('impFile').onchange = (e)=>{
     try{
       const data = JSON.parse(reader.result);
       if(!data || typeof data !== 'object') throw new Error('格式不对');
-      if(data.notes){ Object.assign(notes, data.notes); if(data.quotes) Object.assign(quotes, data.quotes); }
-      else { Object.assign(notes, data); }
+      let custCount = 0;
+      const custData = data.customers;
+      let priceCount = 0;
+      if(data.prices && typeof data.prices === 'object'){ UNIT_PRICES = data.prices; localStorage.setItem('roxy_unit_prices', JSON.stringify(UNIT_PRICES)); priceCount = Object.keys(UNIT_PRICES).length; }
+      if(data.notes || data.quotes || custData){
+        if(data.notes) Object.assign(notes, data.notes);
+        if(data.quotes) Object.assign(quotes, data.quotes);
+        const arr = Array.isArray(custData) ? custData : (custData && Array.isArray(custData.customers) ? custData.customers : null);
+        if(arr){ arr.forEach(c=>{ c.id=String(c.id||('c'+Date.now()+Math.random())); }); customerStore={customers:arr,currentId:String((custData&&custData.currentId)||(arr[0]&&arr[0].id)||'')}; saveCustomers(); renderCustomers(); custCount=arr.length; }
+      }
+      else if(!priceCount) { Object.assign(notes, data); }
       saveNotes(); saveQuotes();
-      alert('备注已恢复：' + Object.keys(notes).length + ' 条');
+      alert('已恢复：备注 ' + Object.keys(notes).length + ' 条' + (custCount ? '，客户 ' + custCount + ' 个' : '') + (priceCount ? '，价格 ' + priceCount + ' 个 SKU' : ''));
       const q = document.getElementById('q').value.trim();
       if(!new URLSearchParams(location.search).has('skus')) render(q);
-    }catch(err){ alert('无法读取备注文件'); }
+    }catch(err){ alert('无法读取备份文件'); }
   };
   reader.readAsText(file);
 };
@@ -612,12 +579,12 @@ function noteMeta(sku){
   const base=t.match(/Base Unit(?: of Measure)?\s*=\s*([A-Za-z]{1,4})/);
   const inv=t.match(/Quantity on Hand:\s*(-?[\d,.]+)\s*([A-Za-z]{1,4})/);
   const av=t.match(/Qty\. Avail\. to Take:\s*(-?[\d,.]+)\s*([A-Za-z]{1,4})/);
-  return {baseUnit:base?base[1].toUpperCase():'', onHand:inv?parseFloat(inv[1].replace(/,/g,'')):null, onHandUnit:inv?inv[2].toUpperCase():'', avail:av?parseFloat(av[1].replace(/,/g,'')):null, availUnit:av?av[2].toUpperCase():''};
+  return {baseUnit:base?base[1].toUpperCase():(UOM_BY_SKU[sku]||''), onHand:inv?parseFloat(inv[1].replace(/,/g,'')):null, onHandUnit:inv?inv[2].toUpperCase():'', avail:av?parseFloat(av[1].replace(/,/g,'')):null, availUnit:av?av[2].toUpperCase():''};
 }
 function unitWarnHTML(sku){
   const m=noteMeta(sku);
   if(!m.baseUnit || m.baseUnit==='CS') return '';
-  return `<div class="unit-warn">⚠ BC Base Unit=${esc(m.baseUnit)}，请确认录单单位（右侧可选 CS / PK${m.baseUnit!=='PK'?' / '+esc(m.baseUnit):''}）。</div>`;
+  return `<div class="unit-warn">可按最小单位 ${esc(m.baseUnit)} 下单（右侧单位可选 CS / PK${m.baseUnit!=='PK'?' / '+esc(m.baseUnit):''}）。</div>`;
 }
 function isOutOfStock(sku){
   const m=noteMeta(sku);
@@ -641,21 +608,22 @@ function stockHTML(sku, qty){
 }
 function card(p, detail, idx){
   const title = p.name || p.name_en || '';
-  const checked = selected.has(p.sku) ? 'checked' : '';
-  const picked = selected.has(p.sku) ? ' picked' : '';
+  const key = keyOf(p);
+  const checked = selected.has(key) ? 'checked' : '';
+  const picked = selected.has(key) ? ' picked' : '';
   const bc = p.barcode_image || '';
   const cls = detail ? ' detail-card' : ' compact';
   const img = detail ? (p.image || photo(p)) : photo(p);
-  return `<article class="card${cls}${picked}" data-sku="${esc(p.sku)}" data-idx="${idx==null?'':idx}">
-    <input class="pick" type="checkbox" ${checked} data-sku="${esc(p.sku)}" aria-label="选择">
+  return `<article class="card${cls}${picked}" data-sku="${esc(key)}" data-idx="${idx==null?'':idx}">
+    <input class="pick" type="checkbox" ${checked} data-sku="${esc(key)}" aria-label="选择">
     <img class="prod" src="${esc(img)}" alt="${esc(title)}" referrerpolicy="no-referrer" loading="lazy">
     <div class="name">${esc(title)}</div>
     <div class="sku">${esc(p.sku||'')}</div>
-    <div class="pack">${esc(p.pack||'')}</div>
+    <div class="pack">${esc(p.pack||'')}${variantOf(p)?' · '+esc(variantOf(p)):''}</div>
     ${detail && bc?`<img class="bc" src="${esc(bc)}" alt="barcode" referrerpolicy="no-referrer">`:''}
     ${detail?'':outBadgeHTML(p.sku)}
-    ${qtyHTML(p.sku)}
-    ${detail?stockHTML(p.sku, qtyOf(p.sku)):''}
+    ${qtyHTML(key)}
+    ${detail?stockHTML(p.sku, qtyOf(key)):''}
     ${detail?`<textarea class="note price-only" data-sku="${esc(p.sku)}" placeholder="仅自己可见的备注" rows="2">${esc(notes[p.sku]||'')}</textarea>
     ${quoteHTML(p.sku)}`:''}
   </article>`;
@@ -672,16 +640,16 @@ function render(query){
   }
   currentRows = rows.slice(0,300); $list.innerHTML = currentRows.map((p,i)=>card(p,false,i)).join('');
 }
-function orderRows(){ return selectedProducts().map(p=>({p, qty:qtyOf(p.sku), unit:unitOf(p.sku)})).filter(x=>x.qty>0); }
+function orderRows(){ return selectedProducts().map(p=>({p, qty:qtyOf(keyOf(p)), unit:unitOf(keyOf(p))})).filter(x=>x.qty>0); }
 function updateCnt(){ const rows=orderRows(); const boxes=rows.reduce((a,x)=>a+x.qty,0); $cnt.textContent = '已选 ' + rows.length + ' 种 · ' + boxes + ' 箱'; const cb=document.getElementById('cartBtn'); if(cb) cb.textContent = '购物车 ' + rows.length + ' 种 · ' + boxes + ' 箱'; updateCartSummary(); }
 function selectedProducts(){
-  return PRODUCTS.filter(p=>selected.has(p.sku));
+  return PRODUCTS.filter(p=>selected.has(keyOf(p)));
 }
 function sharePayload(){
   const rows = selectedProducts();
   const skus = rows.map(p=>p.sku).join(',');
   const url = location.origin + location.pathname.replace(/index\.html$/,'') + '?skus=' + encodeURIComponent(skus);
-  const lines = rows.map(p => `${p.name}\nSKU ${p.sku}${p.pack?'  '+p.pack:''}${qtyOf(p.sku)?'  × '+qtyOf(p.sku)+' 箱':''}`).join('\n\n');
+  const lines = rows.map(p => `${p.name}\nSKU ${p.sku}${variantOf(p)?'  '+variantOf(p):''}${p.pack?'  '+p.pack:''}${qtyOf(keyOf(p))?'  × '+qtyOf(keyOf(p))+' 箱':''}`).join('\n\n');
   return {url, text: 'Roxy 产品清单\n\n' + lines + '\n\n查看产品图片：\n' + url, rows};
 }
 
@@ -693,10 +661,8 @@ function isPublicMode(){ return priceMode==='public'; }
 function applyPriceMode(){
   document.documentElement.classList.toggle('mode-public', isPublicMode());
   document.documentElement.classList.toggle('mode-private', !isPublicMode());
-  const banner=document.getElementById('modeBanner');
   const btn=document.getElementById('modeToggle');
-  if(banner) banner.textContent = isPublicMode() ? '公共模式 · 价格已隐藏' : '隐私模式 · 价格可见';
-  if(btn){ btn.textContent = isPublicMode() ? '切到隐私模式' : '切到公共模式'; btn.setAttribute('aria-pressed', isPublicMode()?'true':'false'); }
+  if(btn){ btn.textContent = isPublicMode() ? '公共模式' : '隐私模式'; btn.setAttribute('aria-pressed', isPublicMode()?'true':'false'); }
 }
 function initPriceMode(){
   applyPriceMode();
@@ -747,58 +713,50 @@ function buildCategories(){
 function customerLabel(c){ const name=String(c.name||'').trim(); return name ? ((c.no?c.no+' · ':'') + name) : String(c.no||'（未填号码）'); }
 function renderCustomers(){
   if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview();
-  const sel=document.getElementById('customerSelect');
-  sel.innerHTML = '<option value="">请选择客户</option>' + customerStore.customers.map(c=>`<option value="${esc(c.id)}">${esc(customerLabel(c))}</option>`).join('');
-  sel.value = customerStore.currentId || '';
   const cur=currentCustomer();
   document.getElementById('exportCustomer').value = cur ? customerLabel(cur) : '未选择';
+  const ccl=document.getElementById('currentCustomerLabel'); if(ccl) ccl.textContent = cur ? '当前客户：'+customerLabel(cur) : '';
   const cartEl=document.getElementById('cart'); if(cartEl && !cartEl.hidden) renderCartCustomer();
   document.getElementById('customerList').innerHTML = customerStore.customers.map(c=>`
-    <div class="custrow"><div><strong>${esc(customerLabel(c))}</strong><small>${esc([c.contact,c.phone,c.shipTo?'Ship-to '+c.shipTo:''].filter(Boolean).join(' · '))}</small></div>
-    <div><button type="button" class="btn-soft${String(c.id)===String(customerStore.currentId)?' current':''}" data-cust-use="${esc(c.id)}"${String(c.id)===String(customerStore.currentId)?' disabled':''}>${String(c.id)===String(customerStore.currentId)?'当前客户':'选用'}</button> <button type="button" class="btn-soft" data-cust-edit="${esc(c.id)}">编辑</button> <button type="button" class="btn-soft" data-cust-del="${esc(c.id)}">删除</button></div></div>`).join('') || '<p>还没有客户，请在上面新增。</p>';
+    <div class="custrow"><div><strong>${esc(customerLabel(c))}</strong></div>
+    <div><button type="button" class="btn-soft${String(c.id)===String(customerStore.currentId)?' current':''}" data-cust-use="${esc(c.id)}"${String(c.id)===String(customerStore.currentId)?' disabled':''}>${String(c.id)===String(customerStore.currentId)?'当前客户':'选用'}</button> <button type="button" class="btn-soft" data-cust-del="${esc(c.id)}">删除</button></div></div>`).join('') || '<p>还没有客户，请在上面新增。</p>';
 }
 function fillCustomerForm(c){
   editingCustomerId=c?c.id:'';
   document.getElementById('custNo').value=c?c.no||'':'';
   document.getElementById('custName').value=c?c.name||'':'';
-  document.getElementById('custContact').value=c?c.contact||'':'';
-  document.getElementById('custPhone').value=c?c.phone||'':'';
-  document.getElementById('custEmail').value=c?c.email||'':'';
-  document.getElementById('custShipTo').value=c?c.shipTo||'':'';
-  document.getElementById('custAddress').value=c?c.address||'':'';
 }
 function initCustomers(){
   renderCustomers();
-  document.getElementById('customerSelect').addEventListener('change', e=>{ customerStore.currentId=e.target.value; saveCustomers(); renderCustomers(); });
   document.getElementById('customerBtn').onclick=()=>{ const p=document.getElementById('customerPanel'); p.style.display=p.style.display==='block'?'none':'block'; if(p.style.display==='block'){ fillCustomerForm(currentCustomer()); p.scrollIntoView({behavior:'smooth'}); } };
-  document.getElementById('custNew').onclick=()=>fillCustomerForm(null);
   document.getElementById('custSave').onclick=()=>{
-    const c={id:editingCustomerId||('c'+Date.now()),no:document.getElementById('custNo').value.trim(),name:document.getElementById('custName').value.trim(),contact:document.getElementById('custContact').value.trim(),phone:document.getElementById('custPhone').value.trim(),email:document.getElementById('custEmail').value.trim(),shipTo:document.getElementById('custShipTo').value.trim(),address:document.getElementById('custAddress').value.trim()};
-    if(!c.no){ alert('请填客户号码（Account Number）'); return; }
+    const no=document.getElementById('custNo').value.trim();
+    if(!no){ alert('请填客户号码（Account Number）'); return; }
+    const prev=customerStore.customers.find(x=>String(x.no||'').trim()===no)||{};
+    const c=Object.assign({},prev,{id:prev.id||('c'+Date.now()),no:no,name:document.getElementById('custName').value.trim()});
     const i=customerStore.customers.findIndex(x=>x.id===c.id);
     if(i>=0) customerStore.customers[i]=c; else customerStore.customers.push(c);
-    customerStore.currentId=c.id; editingCustomerId=c.id; saveCustomers(); renderCustomers(); alert('客户已保存：'+customerLabel(c));
+    customerStore.currentId=c.id; editingCustomerId=c.id; saveCustomers(); renderCustomers();
+    if(i<0){ document.getElementById('custNo').value=''; document.getElementById('custName').value=''; editingCustomerId=''; }
+    alert('客户已保存：'+customerLabel(c));
   };
   document.getElementById('customerList').addEventListener('click', e=>{
-    const use=e.target.closest('[data-cust-use]'), edit=e.target.closest('[data-cust-edit]'), del=e.target.closest('[data-cust-del]');
-    if(use){ customerStore.currentId=String(use.getAttribute('data-cust-use')); saveCustomers(); renderCustomers(); fillCustomerForm(currentCustomer()); document.getElementById('customerPanel').style.display='none'; const sel=document.getElementById('customerSelect'); sel.scrollIntoView({behavior:'smooth',block:'center'}); alert('已选用客户：'+customerLabel(currentCustomer())); }
-    if(edit){ const c=customerStore.customers.find(x=>x.id===edit.getAttribute('data-cust-edit')); fillCustomerForm(c); window.scrollTo({top:0,behavior:'smooth'}); }
+    const use=e.target.closest('[data-cust-use]'), del=e.target.closest('[data-cust-del]');
+    if(use){ customerStore.currentId=String(use.getAttribute('data-cust-use')); saveCustomers(); renderCustomers(); fillCustomerForm(currentCustomer()); document.getElementById('customerPanel').style.display='none'; alert('已选用客户：'+customerLabel(currentCustomer())); }
     if(del){ const id=del.getAttribute('data-cust-del'); const c=customerStore.customers.find(x=>x.id===id); if(c && confirm('删除客户 '+customerLabel(c)+'？')){ customerStore.customers=customerStore.customers.filter(x=>x.id!==id); if(customerStore.currentId===id) customerStore.currentId=''; saveCustomers(); renderCustomers(); } }
   });
-  document.getElementById('custExport').onclick=()=>{
-    const blob=new Blob([JSON.stringify(customerStore,null,2)],{type:'application/json'});
-    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='roxy-customers.json'; a.click();
-  };
-  document.getElementById('custImportBtn').onclick=()=>document.getElementById('custImportFile').click();
-  document.getElementById('custImportFile').onchange=e=>{
-    const file=e.target.files&&e.target.files[0]; if(!file) return;
-    const reader=new FileReader();
-    reader.onload=()=>{ try{ const data=JSON.parse(reader.result); const arr=Array.isArray(data)?data:data.customers; if(!Array.isArray(arr)) throw new Error('bad'); arr.forEach(c=>{ c.id=String(c.id||('c'+Date.now()+Math.random())); }); customerStore={customers:arr,currentId:String(data.currentId||(arr[0]&&arr[0].id)||'')}; saveCustomers(); renderCustomers(); alert('客户已恢复：'+arr.length+' 个'); }catch(err){ alert('无法读取客户备份文件'); } };
-    reader.readAsText(file);
-  };
 }
 // ---- export (four fields only) ----
 function unitPriceOf(sku){ const q=quotes[sku]||{}; return (q.unit||q.promoUnit||'').trim(); }
+function priceInfo(p,unit){
+  const manual=parseFloat(unitPriceOf(p.sku));
+  if(!isNaN(manual)) return {price:manual,unit:unit,ok:true};
+  const units=UNIT_PRICES[p.sku]||{};
+  if(units[unit]!=null) return {price:units[unit],unit:unit,ok:true};
+  const baseUnit=UOM_BY_SKU[p.sku]||'';
+  if(baseUnit && units[baseUnit]!=null) return {ok:false,basePrice:units[baseUnit],baseUnit:baseUnit};
+  return {ok:false};
+}
 function validateExport(){
   const cur=currentCustomer();
   if(!cur){ alert('请先选择客户（没有客户请点“客户资料”新增）'); return null; }
@@ -809,8 +767,8 @@ function validateExport(){
 }
 function productNameOf(p){ return p.name_zh || p.name_en || p.name || ''; }
 function orderTable(cur, rows){
-  const head=['Account Number','Item Number','Product Name','Quantity'];
-  const body=rows.map(({p,qty})=>[cur.no,p.sku,productNameOf(p),qty]);
+  const head=['Account Number','Item Number','Variant Code','Product Name','Quantity'];
+  const body=rows.map(({p,qty})=>[cur.no,p.sku,variantOf(p),productNameOf(p),qty]);
   return [head].concat(body);
 }
 function toTSV(table){ return table.map(r=>r.map(v=>String(v==null?'':v).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n'); }
@@ -818,16 +776,16 @@ function toCSV(table){ return table.map(r=>r.map(v=>'"'+String(v==null?'':v).rep
 function orderText(cur, rows){
   return toTSV(orderTable(cur, rows));
 }
-// BC 产品行粘贴版（无表头，6 列）：Type | More Options(空) | No. | Description(空) | Quantity | 单位（每行所选，默认 CS）。
-// 6 列带单位已于 2026-12-23 在 Production Quote 经真实 Ctrl+V 实测通过；Order 同格式尚未实测。
+// BC 产品行粘贴版（无表头，7 列）：Type | More Options(空) | No. | Description(空) | Variant Code | Quantity | 单位（每行所选，默认 CS）。
+// 原 6 列（无 Variant）于 2026-12-23 在 Production Quote 实测通过；2026-12-30 按当前行布局（Variant Code 在 Description 与 Quantity 之间）改为 7 列，待真实粘贴验证。
 function orderPasteText(rows){
-  return rows.map(({p,qty,unit})=>['Item','',p.sku,'',qty,unit||unitOf(p.sku)].join('\t')).join('\n');
+  return rows.map(({p,qty,unit})=>['Item','',p.sku,'',variantOf(p),qty,unit||unitOf(keyOf(p))].join('\t')).join('\n');
 }
 function pasteCheckText(rows){
   const t=cartTotals(rows);
   const lines=['粘贴核对清单','行数：'+t.kinds+' 行','总箱数：'+t.boxes+' 箱'];
   if(!isPublicMode()) lines.push('预估金额：$'+money(t.total)+(t.noPrice?'（其中 '+t.noPrice+' 行未填单价，未计入）':''));
-  rows.forEach(({p,qty,unit})=>lines.push(p.sku+' × '+qty+' '+(unit||unitOf(p.sku))));
+  rows.forEach(({p,qty,unit})=>lines.push(p.sku+(variantOf(p)?' '+variantOf(p):'')+' × '+qty+' '+(unit||unitOf(keyOf(p)))));
   lines.push(isPublicMode()?'粘完对照 BC：行数、每行数量和单位与清单一致。':'粘完对照 BC：行数、每行数量和单位与清单一致、总价。');
   return lines.join('\n');
 }
@@ -841,7 +799,7 @@ document.addEventListener('roxy-bc-extension-request', () => {
       ok:true,
       customerNumber:String(v.cur.no||'').trim(),
       shipToCode:String(v.cur.shipTo||'').trim(),
-      lines:v.rows.map(({p,qty,unit})=>({sku:String(p.sku),quantity:Number(qty),unit:String(unit||unitOf(p.sku))})),
+      lines:v.rows.map(({p,qty,unit})=>({sku:String(p.sku),variant:variantOf(p),quantity:Number(qty),unit:String(unit||unitOf(keyOf(p)))})),
       tsv:orderPasteText(v.rows)
     };
   } catch(e) { detail={ok:false,error:'无法读取当前购物车'}; }
@@ -916,7 +874,6 @@ function doSmsOrder(){
 }
 function initExport(){
   // 导出前先打开购物车核对，核对没问题再在购物车里真正导出
-  document.getElementById('exportBtn').onclick=openCart;
   document.getElementById('exportBtn2').onclick=openCart;
   document.getElementById('emailOrder').onclick=doEmailOrder;
   document.getElementById('smsOrder').onclick=doSmsOrder;
@@ -929,13 +886,13 @@ function initExport(){
 // ---- cart (购物车核对) ----
 function cartTotals(rows){
   let boxes=0, total=0, noPrice=0;
-  rows.forEach(({p,qty})=>{ boxes+=qty; const pr=parseFloat(unitPriceOf(p.sku)); if(isNaN(pr)) noPrice++; else total+=pr*qty; });
+  rows.forEach(({p,qty,unit})=>{ boxes+=qty; const pi=priceInfo(p,unit); if(!pi.ok) noPrice++; else total+=pi.price*qty; });
   return {kinds:rows.length, boxes, total, noPrice};
 }
 function updateCartSummary(){
   const el=document.getElementById('cartSummary'); if(!el) return;
   const t=cartTotals(orderRows());
-  el.innerHTML = '共 ' + t.kinds + ' 种 · ' + t.boxes + ' 箱<span class="price-only"> · 总金额 $' + money(t.total) + '</span>' + (t.noPrice ? '<small class="price-only">其中 ' + t.noPrice + ' 行未填单价，未计入总金额</small>' : '');
+  el.innerHTML = '共 ' + t.kinds + ' 种 · ' + t.boxes + ' 箱<span class="price-only"> · 总金额 $' + money(t.total) + '</span>' + (t.noPrice ? '<small class="price-only">其中 ' + t.noPrice + ' 行该单位单价未采集，未计入总金额</small>' : '');
   const pc=document.getElementById('cartPasteCheck');
   if(pc){ const rows=orderRows(); pc.innerHTML = rows.length ? '<pre>'+esc(pasteCheckText(rows))+'</pre><button type="button" class="btn-soft" id="copyPasteCheck">复制核对清单</button>' : (isPublicMode()?'购物车为空，选产品后这里显示行数、总箱数和 SKU×数量清单。':'购物车为空，选产品后这里显示行数、总箱数、预估金额和 SKU×数量清单。'); const b=document.getElementById('copyPasteCheck'); if(b) b.onclick=async()=>{ try{ await navigator.clipboard.writeText(pasteCheckText(orderRows())); alert('已复制核对清单'); }catch(e){ alert(pasteCheckText(orderRows())); } }; }
   const dis = !t.kinds;
@@ -946,12 +903,10 @@ function renderCartCustomer(){
   const cur=currentCustomer();
   if(!cur){
     el.innerHTML = '<span class="warn">还没选客户</span>，导出前请先选客户。<br><button type="button" class="btn-soft" id="cartPickCustomer">去选客户</button>';
-    document.getElementById('cartPickCustomer').onclick=()=>{ closeCart(); const sel=document.getElementById('customerSelect'); sel.scrollIntoView({behavior:'smooth',block:'center'}); sel.focus(); };
+    document.getElementById('cartPickCustomer').onclick=()=>{ closeCart(); const p=document.getElementById('customerPanel'); p.style.display='block'; fillCustomerForm(currentCustomer()); p.scrollIntoView({behavior:'smooth'}); };
     return;
   }
-  el.innerHTML = '客户：<strong>' + esc(customerLabel(cur)) + '</strong>'
-    + (cur.contact ? '<br>联系人：' + esc(cur.contact) : '')
-    + (cur.shipTo ? '<br>Ship-to Code：' + esc(cur.shipTo) : '<br>Ship-to Code：<span class="warn">未填</span>');
+  el.innerHTML = '客户：<strong>' + esc(customerLabel(cur)) + '</strong>';
 }
 function renderCart(){
   if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview();
@@ -961,19 +916,21 @@ function renderCart(){
   if(!rows.length){
     wrap.innerHTML = '<div class="cart-empty">购物车是空的。<br>先在产品列表里填数量，再回来核对。</div>';
   }else{
-    wrap.innerHTML = rows.map(({p,qty})=>{
-      const price=unitPriceOf(p.sku); const pr=parseFloat(price);
-      const amount = isNaN(pr) ? '—' : '$' + money(pr*qty);
-      return `<div class="cart-row" data-sku="${esc(p.sku)}">
+    wrap.innerHTML = rows.map(({p,qty,unit})=>{
+      const pi=priceInfo(p,unit);
+      const amount = pi.ok ? '$' + money(pi.price*qty) : '—';
+      const priceText = pi.ok ? ('单价 $'+money(pi.price)+'/'+esc(unit)+' · 行金额 <span class="cart-amount">'+amount+'</span>')
+        : (pi.basePrice ? ('BC单价 $'+money(pi.basePrice)+'/'+esc(pi.baseUnit)+'，'+esc(unit)+' 价未采集 · 行金额 —') : '单价未采集 · 行金额 —');
+      return `<div class="cart-row" data-sku="${esc(keyOf(p))}">
         <img src="${esc(photo(p))}" alt="${esc(p.name||'')}" referrerpolicy="no-referrer" loading="lazy">
         <div class="cart-info">
           <div class="cart-name">${esc(p.name_en||p.name||'')}</div>
           ${p.name_zh?`<div class="cart-name-zh">${esc(p.name_zh)}</div>`:''}
-          <div class="cart-meta">SKU ${esc(p.sku)}${p.pack?' · '+esc(p.pack):''}</div>
-          <div class="cart-price price-only">单价 ${price?'$'+esc(price):'—'} · 行金额 <span class="cart-amount">${amount}</span></div>
+          <div class="cart-meta">SKU ${esc(p.sku)}${variantOf(p)?' · '+esc(variantOf(p)):''}${p.pack?' · '+esc(p.pack):''}</div>
+          <div class="cart-price price-only">${priceText}</div>
           ${unitWarnHTML(p.sku)}${stockHTML(p.sku, qty)}
         </div>
-        <div class="cart-ctrl"><div class="cart-qtyline">${qtyHTML(p.sku)}${unitSelectHTML(p.sku)}</div><button type="button" class="cart-del" data-del="${esc(p.sku)}">删除</button></div>
+        <div class="cart-ctrl"><div class="cart-qtyline">${qtyHTML(keyOf(p))}${unitSelectHTML(keyOf(p),p.sku)}</div><button type="button" class="cart-del" data-del="${esc(keyOf(p))}">删除</button></div>
       </div>`;
     }).join('');
   }
@@ -992,10 +949,10 @@ function closeCart(){
 }
 function newOrder(){
   const rows=orderRows();
-  if(!rows.length){ alert('购物车已经是空的，可以直接选产品开始新订单'); return; }
+  if(!rows.length){ alert('已经是空的，可以直接选产品'); return; }
   const cur=currentCustomer();
   const keep=cur ? '当前客户「'+customerLabel(cur)+'」会保留。' : '当前没有选客户。';
-  if(!confirm('新建订单将清空已选的 '+rows.length+' 种产品和全部数量。'+keep+'确定新建吗？')) return;
+  if(!confirm('将清空已选的 '+rows.length+' 种产品和全部数量。'+keep+'确定清除吗？')) return;
   selected.clear();
   Object.keys(quantities).forEach(k=>delete quantities[k]);
   Object.keys(units).forEach(k=>delete units[k]);
@@ -1005,15 +962,13 @@ function newOrder(){
   document.querySelectorAll('.card.picked').forEach(c=>c.classList.remove('picked'));
   updateCnt();
   closeCart();
-  alert('已新建订单，购物车已清空'+(cur?'，当前客户保留：'+customerLabel(cur):''));
+  alert('已清除'+(cur?'，当前客户保留：'+customerLabel(cur):''));
 }
 function initCart(){
   document.getElementById('cartBtn').onclick=openCart;
   document.getElementById('newOrderBtn').onclick=newOrder;
-  document.getElementById('cartNewOrderBtn').onclick=newOrder;
   document.getElementById('cartClose').onclick=closeCart;
   document.getElementById('cartBackdrop').onclick=closeCart;
-  document.getElementById('cartContinue').onclick=closeCart;
   document.getElementById('cartExportBtn').onclick=()=>{
     if(!orderRows().length){ alert('购物车是空的，请先选产品并填数量'); return; }
     document.getElementById('cartExportActions').classList.toggle('open');
@@ -1024,7 +979,7 @@ function initCart(){
     if(del){ setQty(del.getAttribute('data-del'), 0); renderCart(); return; }
     if(handleQtyClick(e)) renderCart();
   });
-  rowsEl.addEventListener('change', e=>{ const sel=e.target.closest('.unit-select'); if(!sel) return; units[sel.getAttribute('data-unit-sku')]=sel.value; if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview(); saveOrderState(); updateCartSummary(); });
+  rowsEl.addEventListener('change', e=>{ const sel=e.target.closest('.unit-select'); if(!sel) return; units[sel.getAttribute('data-unit-sku')]=sel.value; if(window.roxyInvalidateBcPreview) window.roxyInvalidateBcPreview(); saveOrderState(); renderCart(); });
   rowsEl.addEventListener('input', e=>{
     const input=e.target.closest('.qty-input'); if(!input) return;
     const sku=input.closest('.qty').getAttribute('data-sku');
@@ -1032,7 +987,7 @@ function initCart(){
     if(document.activeElement===input) input.value=input.value.replace(/[^\d]/g,'');
     const qty=qtyOf(sku);
     if(!qty){ renderCart(); return; }
-    const row=input.closest('.cart-row'); const pr=parseFloat(unitPriceOf(sku));
+    const row=input.closest('.cart-row'); const prod=PRODUCTS.find(x=>keyOf(x)===sku); const pi=prod?priceInfo(prod,unitOf(sku)):{ok:false}; const pr=pi.ok?pi.price:NaN;
     const amt=row && row.querySelector('.cart-amount'); if(amt) amt.textContent = isNaN(pr) ? '—' : '$' + money(pr*qty);
     updateCartSummary();
   });
@@ -1115,29 +1070,59 @@ $list.addEventListener('change', e=>{
   if(cardEl) cardEl.classList.toggle('picked', box.checked);
   updateCnt();
 });
-document.getElementById('selAll').onclick = ()=>{
-  $list.querySelectorAll('.pick').forEach(box=>{
-    box.checked = true;
-    const sku=box.getAttribute('data-sku'); selected.add(sku); if(!qtyOf(sku)) quantities[sku]=1; syncQtyUI(sku);
-    box.closest('.card')?.classList.add('picked');
-  });
-  saveOrderState(); updateCnt();
-};
-document.getElementById('clear').onclick = ()=>{
-  selected.clear(); Object.keys(quantities).forEach(k=>delete quantities[k]); saveOrderState(); document.querySelectorAll('.qty-input').forEach(i=>i.value='');
-  $list.querySelectorAll('.pick').forEach(box=>{
-    box.checked = false;
-    box.closest('.card')?.classList.remove('picked');
-  });
-  updateCnt(); if(!document.getElementById('cart').hidden) renderCart();
-};
+
+// ---- 分享产品图卡（图片+名称+SKU+条码，像详情页那样发给客户）----
+function loadShareImg(src){ return new Promise(res=>{ if(!src){res(null);return;} const im=new Image(); im.crossOrigin='anonymous'; im.referrerPolicy='no-referrer'; im.onload=()=>res(im); im.onerror=()=>res(null); im.src=src; }); }
+function wrapShareText(ctx,text,maxW){ const lines=[]; let line=''; for(const ch of String(text||'')){ if(ctx.measureText(line+ch).width>maxW && line){ lines.push(line); line=ch; } else line+=ch; } if(line) lines.push(line); return lines.slice(0,3); }
+async function productShareFile(p){
+  const W=900, pad=48;
+  const img=await loadShareImg(p.image||photo(p));
+  const bc=await loadShareImg(p.barcode_image||'');
+  const imgH=680;
+  const measure=document.createElement('canvas').getContext('2d');
+  measure.font='700 42px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+  const nameLines=wrapShareText(measure,p.name||'',W-pad*2);
+  const qty=qtyOf(keyOf(p)); const packText=[p.pack,variantOf(p)].filter(Boolean).join(' · ');
+  let H=pad+imgH+24+nameLines.length*54+16+64;
+  if(packText) H+=48;
+  if(bc) H+=200;
+  if(qty) H+=56;
+  H+=pad;
+  const cv=document.createElement('canvas'); cv.width=W; cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='#d8dcc3'; ctx.lineWidth=3; ctx.strokeRect(6,6,W-12,H-12);
+  let y=pad;
+  if(img){ const sc=Math.min((W-pad*2)/img.width,imgH/img.height); const w=img.width*sc,h=img.height*sc; ctx.drawImage(img,(W-w)/2,y+(imgH-h)/2,w,h); }
+  y+=imgH+24;
+  ctx.fillStyle='#1c1c1c'; ctx.textAlign='center';
+  ctx.font='700 42px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+  nameLines.forEach(l=>{ y+=54; ctx.fillText(l,W/2,y); });
+  y+=16+52; ctx.font='800 56px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif'; ctx.fillText(p.sku||'',W/2,y);
+  if(packText){ y+=48; ctx.font='400 36px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif'; ctx.fillStyle='#444'; ctx.fillText(packText,W/2,y); }
+  if(bc){ const bw=620,bh=180,sc=Math.min(bw/bc.width,bh/bc.height),w=bc.width*sc,h=bc.height*sc; ctx.drawImage(bc,(W-w)/2,y+16,w,h); y+=200; }
+  if(qty){ y+=56; ctx.font='700 40px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif'; ctx.fillStyle='#1c1c1c'; ctx.fillText('× '+qty+' 箱',W/2,y); }
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  return blob ? new File([blob],(p.sku||'product')+'.png',{type:'image/png'}) : null;
+}
 document.getElementById('share').onclick = async ()=>{
   if(!selected.size){ alert('请先勾选要分享的产品'); return; }
-  const {url, text} = sharePayload();
-  const box = document.getElementById('sharebox');
+  const {url, text, rows} = sharePayload();
   const ta = document.getElementById('sharetext');
   ta.value = text;
-  box.style.display = 'block';
+  const btn=document.getElementById('share'); const oldLabel=btn.textContent; btn.disabled=true; btn.textContent='生成图片中…';
+  let files=[];
+  try{ files=(await Promise.all(rows.map(productShareFile))).filter(Boolean); }catch(e){}
+  btn.disabled=false; btn.textContent=oldLabel;
+  if(files.length && navigator.share && navigator.canShare && navigator.canShare({files})){
+    try{ await navigator.share({title:'Roxy 产品', files}); return; }catch(e){ if(e && e.name==='AbortError') return; }
+  }
+  if(files.length){
+    files.forEach(f=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(f); a.download=f.name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000); });
+    try{ await navigator.clipboard.writeText(text); }catch(e){}
+    alert('产品图片已下载，清单文字已复制，可一起发给客户');
+    return;
+  }
   if(navigator.share){
     try{ await navigator.share({title:'Roxy 产品', text, url}); return; }catch(e){}
   }
@@ -1145,8 +1130,7 @@ document.getElementById('share').onclick = async ()=>{
     await navigator.clipboard.writeText(text);
     alert('已复制清单，可直接粘贴到微信/WhatsApp');
   }catch(e){
-    ta.focus(); ta.select();
-    alert('请长按文本框复制后发给客户');
+    alert('复制失败，请重试');
   }
 };
 
@@ -1189,23 +1173,23 @@ function renderScanQty(){
   box.classList.add('open');
   document.getElementById('scanQtyName').innerHTML='';
   const title=document.createElement('span'); title.textContent=currentScanProduct.sku+' '+scanProductName(currentScanProduct);
-  const hint=document.createElement('small'); hint.textContent=qtyOf(currentScanProduct.sku)>0?'需要多箱按 +，直接扫下一个默认 1 箱':'已移除，按 + 可重新加入';
+  const hint=document.createElement('small'); hint.textContent=qtyOf(keyOf(currentScanProduct))>0?'需要多箱按 +，直接扫下一个默认 1 箱':'已移除，按 + 可重新加入';
   document.getElementById('scanQtyName').append(title,hint);
   const input=document.getElementById('scanQtyInput');
-  if(document.activeElement!==input) input.value=qtyOf(currentScanProduct.sku);
+  if(document.activeElement!==input) input.value=qtyOf(keyOf(currentScanProduct));
 }
 function setScanQty(qty){
   if(!currentScanProduct) return;
   const p=currentScanProduct;
-  setQty(p.sku, qty); renderScanQty();
-  if(qtyOf(p.sku)>0) scanStatus('已加入 '+p.sku+' '+scanProductName(p)+' ×'+qtyOf(p.sku)+' 箱，继续扫下一个。');
+  setQty(keyOf(p), qty); renderScanQty();
+  if(qtyOf(keyOf(p))>0) scanStatus('已加入 '+p.sku+' '+scanProductName(p)+' ×'+qtyOf(keyOf(p))+' 箱，继续扫下一个。');
   else scanStatus('已移除 '+p.sku+' '+scanProductName(p)+'，按 + 可重新加入，或继续扫下一个。');
 }
-function adjustScanQty(delta){ if(currentScanProduct) setScanQty(qtyOf(currentScanProduct.sku)+delta); }
+function adjustScanQty(delta){ if(currentScanProduct) setScanQty(qtyOf(keyOf(currentScanProduct))+delta); }
 function addScannedProduct(p){
   currentScanProduct=p;
-  setQty(p.sku, qtyOf(p.sku)+1); renderScanQty(); scanFeedback(true);
-  scanStatus('已加入 '+p.sku+' '+scanProductName(p)+' ×'+qtyOf(p.sku)+' 箱，继续扫下一个。');
+  setQty(keyOf(p), qtyOf(keyOf(p))+1); renderScanQty(); scanFeedback(true);
+  scanStatus('已加入 '+p.sku+' '+scanProductName(p)+' ×'+qtyOf(keyOf(p))+' 箱，继续扫下一个。');
 }
 function handleScanCode(code,force){
   const b=String(code||'').replace(/\D/g,''); if(!b) return false;
@@ -1259,6 +1243,5 @@ document.getElementById('scanQtyPlus').addEventListener('click',()=>adjustScanQt
 document.getElementById('scanQtyInput').addEventListener('change',e=>setScanQty(parseInt(e.target.value,10)||0));
 
 </script>
-<script src="bc-order-preview.js" defer></script>
 </body>
 </html>
