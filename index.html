@@ -591,8 +591,8 @@ function unitWarnHTML(sku){
 }
 function isOutOfStock(sku){
   const m=noteMeta(sku);
-  if(m.avail!=null) return m.avail<=0;
   if(m.onHand!=null) return m.onHand<=0;
+  if(m.avail!=null) return m.avail<=0;
   return false;
 }
 function outBadgeHTML(sku){
@@ -602,7 +602,7 @@ function stockHTML(sku, qty){
   const m=noteMeta(sku);
   if(m.onHand==null && m.avail==null) return '';
   if(typeof isPublicMode==='function' && isPublicMode()) return outBadgeHTML(sku);
-  const ref=m.avail!=null?m.avail:m.onHand;
+  const ref=m.onHand!=null?m.onHand:m.avail;
   const warn=isOutOfStock(sku) || (qty && ref!=null && ref<qty);
   const parts=[];
   if(m.onHand!=null) parts.push('库存 '+m.onHand+' '+esc(m.onHandUnit||m.baseUnit));
