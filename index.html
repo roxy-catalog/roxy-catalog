@@ -159,6 +159,8 @@ body.cart-open{overflow:hidden}
 #scanOverlay.open{display:flex}
 body.guest #scanOverlay{display:none!important}
 .scan-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;padding-top:max(14px,env(safe-area-inset-top));font-size:18px;font-weight:800}
+.scan-head .scan-head-btns{display:flex;gap:8px}
+#scanTorch{display:none;background:#fff}
 .scan-head button{border:0;border-radius:10px;padding:12px 18px;font-size:16px;font-weight:800;background:var(--gold);color:#222;min-height:48px}
 #scanView{flex:1;position:relative;overflow:hidden;background:#000}
 #scanVideo{width:100%;height:100%;object-fit:cover}
@@ -275,7 +277,7 @@ header h1{display:none;}
 </div>
 
 <div id="scanOverlay" role="dialog" aria-label="扫码选品">
-  <div class="scan-head"><span>扫码选品</span><button type="button" id="scanClose">关闭</button></div>
+  <div class="scan-head"><span>扫码选品</span><span class="scan-head-btns"><button type="button" id="scanTorch">手电筒</button><button type="button" id="scanClose">关闭</button></span></div>
   <div id="scanView"><video id="scanVideo" playsinline muted></video><div id="scanReader"></div><div class="scan-frame" id="scanFrame"></div></div>
   <div id="scanStatus">把条码对准框内，扫到自动加入购物车，可连续扫。</div>
   <div id="scanChoices"></div>
@@ -1165,6 +1167,24 @@ const BARCODE_INDEX = (()=>{ const m=new Map(); const add=(k,p)=>{ if(!k) return
   PRODUCTS.forEach(p=>{ const b=String(p.barcode||'').replace(/\D/g,''); if(!b) return; add(b,p); add(b.replace(/^0+/,''),p); if(b.length===12) add('0'+b,p); if(b.length===13&&b[0]==='0') add(b.slice(1),p); }); return m; })();
 function findByBarcode(code){ const b=String(code||'').replace(/\D/g,''); if(!b) return []; return BARCODE_INDEX.get(b)||BARCODE_INDEX.get(b.replace(/^0+/,''))||[]; }
 let scanStream=null, scanTimer=null, scanLib=null, lastScan={code:'',at:0}, scanAudio=null, currentScanProduct=null;
+let scanRaf=null, scanTrack=null, torchOn=false;
+// 高分辨率让小条码更清晰；advanced 里不支持的项浏览器会忽略
+const SCAN_VIDEO={facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},advanced:[{focusMode:'continuous'}]};
+function setupScanTrack(track){ scanTrack=track||null; torchOn=false;
+  const btn=document.getElementById('scanTorch'); btn.textContent='手电筒';
+  let caps={}; try{ caps=(track&&track.getCapabilities)?track.getCapabilities():{}; }catch(e){}
+  btn.style.display=caps.torch?'block':'none'; }
+async function toggleTorch(){ if(!scanTrack) return; torchOn=!torchOn;
+  try{ await scanTrack.applyConstraints({advanced:[{torch:torchOn}]}); document.getElementById('scanTorch').textContent=torchOn?'关手电':'手电筒'; }
+  catch(e){ torchOn=false; document.getElementById('scanTorch').style.display='none'; } }
+function tapFocus(ev){ if(!scanTrack||!scanTrack.getCapabilities) return;
+  let caps={}; try{ caps=scanTrack.getCapabilities(); }catch(e){ return; }
+  if(!caps.focusMode||!caps.focusMode.includes('single-shot')) return;
+  const r=document.getElementById('scanView').getBoundingClientRect();
+  const pt={x:Math.min(1,Math.max(0,(ev.clientX-r.left)/r.width)),y:Math.min(1,Math.max(0,(ev.clientY-r.top)/r.height))};
+  scanTrack.applyConstraints({advanced:[{focusMode:'single-shot',pointsOfInterest:[pt]}]})
+    .then(()=>setTimeout(()=>{ if(scanTrack) scanTrack.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{}); },1200))
+    .catch(()=>{}); }
 function scanFeedback(ok){ try{ if(navigator.vibrate) navigator.vibrate(ok?80:[60,60,60]); }catch(e){}
   try{ scanAudio=scanAudio||new (window.AudioContext||window.webkitAudioContext)(); const o=scanAudio.createOscillator(),g=scanAudio.createGain(); o.frequency.value=ok?880:220; g.gain.value=0.08; o.connect(g); g.connect(scanAudio.destination); o.start(); o.stop(scanAudio.currentTime+0.12); }catch(e){} }
 function scanStatus(msg,err){ const el=document.getElementById('scanStatus'); el.textContent=msg; el.classList.toggle('err',!!err); }
@@ -1202,13 +1222,20 @@ function handleScanCode(code,force){
     hits.forEach(p=>{ const btn=document.createElement('button'); btn.type='button'; btn.textContent=p.sku+' '+(p.name_zh||p.name_en||p.name||''); btn.onclick=()=>{ box.style.display='none'; addScannedProduct(p); }; box.appendChild(btn); }); return true; }
   addScannedProduct(hits[0]); return true;
 }
-async function stopScan(){ if(scanTimer){ clearInterval(scanTimer); scanTimer=null; }
+async function stopScan(){ if(scanTimer){ clearInterval(scanTimer); scanTimer=null; } if(scanRaf){ cancelAnimationFrame(scanRaf); scanRaf=null; } setupScanTrack(null);
   if(scanLib){ try{ await scanLib.stop(); }catch(e){} try{ scanLib.clear(); }catch(e){} scanLib=null; }
   if(scanStream){ scanStream.getTracks().forEach(t=>t.stop()); scanStream=null; }
   const v=document.getElementById('scanVideo'); if(v) v.srcObject=null; }
 async function closeScan(){ await stopScan(); document.getElementById('scanOverlay').classList.remove('open'); }
-function loadScanLib(){ return new Promise((resolve,reject)=>{ if(window.Html5Qrcode) return resolve();
-  const sc=document.createElement('script'); sc.src='https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js'; sc.onload=resolve; sc.onerror=reject; document.head.appendChild(sc); }); }
+let scanLibPromise=null;
+function loadScanLib(){ if(window.Html5Qrcode) return Promise.resolve();
+  if(scanLibPromise) return scanLibPromise;
+  const urls=['https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js','https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js'];
+  scanLibPromise=new Promise((resolve,reject)=>{ let i=0;
+    const tryNext=()=>{ if(i>=urls.length){ scanLibPromise=null; return reject(new Error('scan lib load failed')); }
+      const sc=document.createElement('script'); sc.src=urls[i++]; sc.onload=()=>window.Html5Qrcode?resolve():tryNext(); sc.onerror=tryNext; document.head.appendChild(sc); };
+    tryNext(); });
+  return scanLibPromise; }
 async function openScan(){
   document.getElementById('scanOverlay').classList.add('open'); scanStatus('正在打开后置摄像头…');
   try{
@@ -1216,10 +1243,15 @@ async function openScan(){
       const formats=['ean_13','ean_8','upc_a','upc_e','code_128','itf'];
       let supported=formats; try{ supported=await BarcodeDetector.getSupportedFormats(); }catch(e){}
       const detector=new BarcodeDetector({formats:formats.filter(f=>supported.includes(f))});
-      scanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+      scanStream=await navigator.mediaDevices.getUserMedia({video:SCAN_VIDEO,audio:false}); setupScanTrack(scanStream.getVideoTracks()[0]);
       const v=document.getElementById('scanVideo'); v.style.display='block'; document.getElementById('scanReader').style.display='none'; document.getElementById('scanFrame').style.display='block'; v.srcObject=scanStream; await v.play();
       scanStatus('把条码对准框内，扫到自动加入购物车，可连续扫。');
-      scanTimer=setInterval(async()=>{ if(v.readyState<2) return; try{ const codes=await detector.detect(v); if(codes&&codes.length) handleScanCode(codes[0].rawValue); }catch(e){} },250);
+      let busy=false,lastDetect=0;
+      const loop=async ts=>{ scanRaf=requestAnimationFrame(loop);
+        if(busy||v.readyState<2||ts-lastDetect<80) return; busy=true; lastDetect=ts;
+        try{ const codes=await detector.detect(v); if(codes&&codes.length) handleScanCode(codes[0].rawValue); }catch(e){}
+        busy=false; };
+      scanRaf=requestAnimationFrame(loop);
       return;
     }
     throw new Error('no BarcodeDetector');
@@ -1229,14 +1261,25 @@ async function openScan(){
       document.getElementById('scanVideo').style.display='none'; document.getElementById('scanReader').style.display='block';
       document.getElementById('scanFrame').style.display='none';
       const F=window.Html5QrcodeSupportedFormats;
-      scanLib=new Html5Qrcode('scanReader', F?{formatsToSupport:[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.ITF],verbose:false}:undefined);
-      await scanLib.start({facingMode:'environment'},{fps:10,qrbox:(vw,vh)=>{ const w=Math.min(Math.floor(vw*0.92),760); const h=Math.max(160,Math.min(Math.floor(vh*0.36),Math.floor(w*0.5))); return {width:w,height:h}; }},
-        decoded=>handleScanCode(decoded), ()=>{});
+      scanLib=new Html5Qrcode('scanReader', Object.assign(F?{formatsToSupport:[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E,F.CODE_128,F.ITF]}:{},{verbose:false,experimentalFeatures:{useBarCodeDetectorIfSupported:true}}));
+      const scanCfg={fps:20,disableFlip:true,videoConstraints:SCAN_VIDEO,qrbox:(vw,vh)=>{ const w=Math.min(Math.floor(vw*0.92),760); const h=Math.max(160,Math.min(Math.floor(vh*0.36),Math.floor(w*0.5))); return {width:w,height:h}; }};
+      try{ await scanLib.start({facingMode:'environment'},scanCfg,decoded=>handleScanCode(decoded), ()=>{}); }
+      catch(e1){ // 高分辨率约束被拒时退回默认约束再试一次，不白屏
+        try{ await scanLib.stop(); }catch(e){}
+        delete scanCfg.videoConstraints;
+        await scanLib.start({facingMode:'environment'},scanCfg,decoded=>handleScanCode(decoded), ()=>{}); }
+      const rv=document.querySelector('#scanReader video');
+      if(rv&&rv.srcObject) setupScanTrack(rv.srcObject.getVideoTracks()[0]);
       scanStatus('把条码对准框内，扫到自动加入购物车，可连续扫。');
     }catch(err){ scanStatus('摄像头打不开或未授权，请在下方手动输入条码号加入。',true); }
   }
 }
 document.getElementById('scanBtn').addEventListener('click',openScan);
+document.getElementById('scanTorch').addEventListener('click',toggleTorch);
+document.getElementById('scanView').addEventListener('click',tapFocus);
+// 无原生 BarcodeDetector 的设备（iPhone Safari）空闲时预载扫码库，点扫码不用等下载
+if(!('BarcodeDetector' in window)){ const preload=()=>loadScanLib().catch(()=>{});
+  if(window.requestIdleCallback) requestIdleCallback(preload,{timeout:4000}); else setTimeout(preload,1500); }
 document.getElementById('scanClose').addEventListener('click',closeScan);
 document.getElementById('scanManualBtn').addEventListener('click',()=>{ const inp=document.getElementById('scanManual'); if(handleScanCode(inp.value,true)) inp.value=''; });
 document.getElementById('scanManual').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); document.getElementById('scanManualBtn').click(); } });
