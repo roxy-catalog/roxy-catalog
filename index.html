@@ -430,7 +430,7 @@ document.getElementById('syncSave').onclick = async ()=>{
 };
 pullCloud();
 document.getElementById('expNotes').onclick = ()=>{
-  const blob = new Blob([JSON.stringify({notes:notes, quotes:quotes, customers:customerStore, prices:UNIT_PRICES, inventory:INVENTORY}, null, 2)], {type:'application/json'});
+  const blob = new Blob([JSON.stringify({notes:notes, quotes:quotes, customers:customerStore, prices:UNIT_PRICES, inventory:INVENTORY, collected:localStorage.getItem('roxy_data_collected')||''}, null, 2)], {type:'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'roxy-backup.json';
@@ -450,6 +450,7 @@ document.getElementById('impFile').onchange = (e)=>{
       let priceCount = 0; let invCount = 0;
       if(data.prices && typeof data.prices === 'object'){ UNIT_PRICES = data.prices; localStorage.setItem('roxy_unit_prices', JSON.stringify(UNIT_PRICES)); priceCount = Object.keys(UNIT_PRICES).length; }
       if(data.inventory && typeof data.inventory === 'object'){ INVENTORY = data.inventory; localStorage.setItem('roxy_inventory', JSON.stringify(INVENTORY)); invCount = Object.keys(INVENTORY).length; }
+      if(data.collected) localStorage.setItem('roxy_data_collected', String(data.collected));
       if(data.notes || data.quotes || custData){
         if(data.notes) Object.assign(notes, data.notes);
         if(data.quotes) Object.assign(quotes, data.quotes);
@@ -591,9 +592,14 @@ function unitWarnHTML(sku){
 }
 function isOutOfStock(sku){
   const m=noteMeta(sku);
-  if(m.onHand!=null) return m.onHand<=0;
   if(m.avail!=null) return m.avail<=0;
+  if(m.onHand!=null) return m.onHand<=0;
   return false;
+}
+function stockDateLabel(){
+  const d=localStorage.getItem('roxy_data_collected')||'';
+  const m=d.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? ('BC 库存 '+(+m[2])+'/'+(+m[3])+'/'+m[1].slice(2)) : 'BC 库存';
 }
 function outBadgeHTML(sku){
   return isOutOfStock(sku) ? '<div><span class="out-badge">无货</span></div>' : '';
@@ -602,12 +608,12 @@ function stockHTML(sku, qty){
   const m=noteMeta(sku);
   if(m.onHand==null && m.avail==null) return '';
   if(typeof isPublicMode==='function' && isPublicMode()) return outBadgeHTML(sku);
-  const ref=m.onHand!=null?m.onHand:m.avail;
+  const ref=m.avail!=null?m.avail:m.onHand;
   const warn=isOutOfStock(sku) || (qty && ref!=null && ref<qty);
   const parts=[];
   if(m.onHand!=null) parts.push('库存 '+m.onHand+' '+esc(m.onHandUnit||m.baseUnit)+'（全部库位）');
   if(m.avail!=null) parts.push('可取 '+m.avail+' '+esc(m.availUnit||m.baseUnit)+'（主仓可拣）');
-  return `<div class="stock${warn?' warn':''}">${isOutOfStock(sku)?'<span class="out-badge">无货</span>':(warn?'⚠ 库存不足 · ':'')}${parts.join(' · ')}（BC 库存）</div>`;
+  return `<div class="stock${warn?' warn':''}">${isOutOfStock(sku)?'<span class="out-badge">无货</span>':(warn?'⚠ 库存不足 · ':'')}${parts.join(' · ')}（'+stockDateLabel()+'）</div>`;
 }
 function bcDataHTML(sku){
   const iv=INVENTORY[sku]||{}; const units=UNIT_PRICES[sku]||{};
