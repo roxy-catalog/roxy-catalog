@@ -447,9 +447,9 @@ document.getElementById('impFile').onchange = (e)=>{
       if(!data || typeof data !== 'object') throw new Error('格式不对');
       let custCount = 0;
       const custData = data.customers;
-      let priceCount = 0;
+      let priceCount = 0; let invCount = 0;
       if(data.prices && typeof data.prices === 'object'){ UNIT_PRICES = data.prices; localStorage.setItem('roxy_unit_prices', JSON.stringify(UNIT_PRICES)); priceCount = Object.keys(UNIT_PRICES).length; }
-      if(data.inventory && typeof data.inventory === 'object'){ INVENTORY = data.inventory; localStorage.setItem('roxy_inventory', JSON.stringify(INVENTORY)); }
+      if(data.inventory && typeof data.inventory === 'object'){ INVENTORY = data.inventory; localStorage.setItem('roxy_inventory', JSON.stringify(INVENTORY)); invCount = Object.keys(INVENTORY).length; }
       if(data.notes || data.quotes || custData){
         if(data.notes) Object.assign(notes, data.notes);
         if(data.quotes) Object.assign(quotes, data.quotes);
@@ -458,7 +458,7 @@ document.getElementById('impFile').onchange = (e)=>{
       }
       else if(!priceCount) { Object.assign(notes, data); }
       saveNotes(); saveQuotes();
-      alert('已恢复：备注 ' + Object.keys(notes).length + ' 条' + (custCount ? '，客户 ' + custCount + ' 个' : '') + (priceCount ? '，价格 ' + priceCount + ' 个 SKU' : ''));
+      alert('已恢复：备注 ' + Object.keys(notes).length + ' 条' + (custCount ? '，客户 ' + custCount + ' 个' : '') + (priceCount ? '，价格 ' + priceCount + ' 个 SKU' : '') + (invCount ? '，库存 ' + invCount + ' 个 SKU' : ''));
       const q = document.getElementById('q').value.trim();
       if(!new URLSearchParams(location.search).has('skus')) render(q);
     }catch(err){ alert('无法读取备份文件'); }
