@@ -452,7 +452,7 @@ document.getElementById('impFile').onchange = (e)=>{
         if(data.notes) Object.assign(notes, data.notes);
         if(data.quotes) Object.assign(quotes, data.quotes);
         const arr = Array.isArray(custData) ? custData : (custData && Array.isArray(custData.customers) ? custData.customers : null);
-        if(arr){ arr.forEach(c=>{ c.id=String(c.id||('c'+Date.now()+Math.random())); }); customerStore={customers:arr,currentId:String((custData&&custData.currentId)||(arr[0]&&arr[0].id)||'')}; saveCustomers(); renderCustomers(); custCount=arr.length; }
+        if(arr){ const byKey={}; customerStore.customers.forEach(c=>{ byKey[String(c.number||c.id)]=c; }); arr.forEach(c=>{ const k=String(c.number||c.id||''); if(k && byKey[k]){ Object.assign(byKey[k], c, {id:byKey[k].id}); } else { c.id=String(c.id||('c'+Date.now()+Math.random())); customerStore.customers.push(c); if(k) byKey[k]=c; } }); saveCustomers(); renderCustomers(); custCount=arr.length; }
       }
       else if(!priceCount) { Object.assign(notes, data); }
       saveNotes(); saveQuotes();
